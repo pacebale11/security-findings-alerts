@@ -19,6 +19,7 @@ about any CVE from Slack with `/cve` and `/trending`.
 - **No duplicates:** remembers what it already sent.
 - **Optional watchlist** to only hear about the software you use.
 - **Slack alerts** via incoming webhook, plus **`/cve` and `/trending` slash commands** (Socket Mode, no public URL needed).
+- **Public web page** of recent findings on GitHub Pages, updated by the same run (optional).
 - **Runs anywhere:** free on GitHub Actions, or Docker / Docker Compose on any server.
 - **Small and dependency-free core:** the alert job uses only the Python standard library.
 
@@ -54,6 +55,7 @@ secalerts/
   engine.py     merge, score, filter
   slack.py      Slack message formatting and sending
   state.py      remembers sent alerts
+  site.py       static web page of recent findings
   commands.py   /cve and /trending logic
   bot.py        Slack bot (slack_bolt, Socket Mode)
   __main__.py   CLI: python -m secalerts
@@ -117,6 +119,23 @@ GitHub Actions can run the alerts but not the bot, because the bot has to stay r
 
 Sent history is kept in the Actions cache, so you won't get duplicates.
 
+### Public web page (GitHub Pages)
+
+The same workflow can publish a page listing the last 30 days of findings, with score, CVSS,
+exploited / ransomware / trending signals and source links, plus a `findings.json` for other tools.
+
+1. The repository must be public (or on a plan that allows Pages for private repos).
+2. *Settings → Pages → Build and deployment → Source:* **GitHub Actions**.
+3. *Settings → Secrets and variables → Actions → Variables* → add `PUBLISH_SITE` = `true`.
+4. Run the `security alerts` workflow once. The page appears at `https://<user>.github.io/<repo>/`.
+
+Build it locally with `python -m secalerts --dry-run --site _site` and open `_site/index.html`.
+
+The page is static and safe to publish: all feed text is HTML-escaped, only `http(s)` links are kept,
+it loads no JavaScript and sets a strict Content-Security-Policy, and only finding data is written
+to the output (never the config, webhook or tokens). The deploy job gets only `pages: write` and
+`id-token: write`.
+
 ## Deploy option 2: Docker (any server, Render, Fly.io, etc.)
 
 ```bash
@@ -165,7 +184,6 @@ python -m unittest discover -s tests -v
 ## Roadmap
 
 - Read a `requirements.txt` / `package.json` to build the watchlist automatically
-- Small web page listing recent findings
 - Optional AI summary of each finding
 
 ## Security

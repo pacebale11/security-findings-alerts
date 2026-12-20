@@ -1,0 +1,271 @@
+"""Static public web page of recent findings (for GitHub Pages or any static host).
+
+Everything here comes from public feeds, so treat it as untrusted:
+- all text is HTML-escaped, and only http(s) links are kept;
+- the page loads no scripts and ships a strict Content-Security-Policy;
+- only finding data is written: no config, webhook or token ever reaches the output.
+"""
+from __future__ import annotations
+
+import html
+import json
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .models import Finding
+
+CVE_FULL = re.compile(r"CVE-\d{4}-\d{4,}")
+SOURCE_LABEL = {"cvemon": "Trending", "cisa_kev": "CISA KEV", "github": "GitHub", "rss": "RSS"}
+KEEP_DAYS = 30
+MAX_ROWS = 300
+
+# No scripts at all; styles only from our own stylesheet.
+CSP = ("default-src 'none'; style-src 'self'; img-src 'self' data:; "
+       "base-uri 'none'; form-action 'none'")
+
+
+# ------------------------------------------------------------- history ---
+def safe_url(u: str | None) -> str:
+    """Return the URL only if it is a plain http(s) URL with a host, else ''."""
+    u = (u or "").strip()
+    if not u or any(c in u for c in "\x00\r\n\t "):
+        return ""
+    try:
+        parts = urlsplit(u)
+    except ValueError:
+        return ""
+    if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+        return ""
+    return u
+
+
+def to_record(f: Finding, now: str) -> dict:
+    return {
+        "key": f.key,
+        "cve": f.cve if f.cve and CVE_FULL.fullmatch(f.cve) else None,
+        "title": f.title[:300],
+        "url": safe_url(f.url),
+        "summary": f.summary[:600],
+        "score": f.score,
+        "exploited": f.in_kev,
+        "ransomware": f.ransomware,
+        "trending": "cvemon" in f.sources,
+        "hype": f.hype if "cvemon" in f.sources else None,
+        "severity": (f.severity or "").lower() or None,
+        "cvss": f.cvss,
+        "products": sorted(f.products)[:10],
+        "sources": sorted(f.sources),
+        "links": {s: safe_url(u) for s, u in sorted(f.links.items()) if safe_url(u)},
+        "first_seen": now,
+        "last_seen": now,
+    }
+
+
+def update_history(path: str | Path, findings: list[Finding], now: datetime | None = None) -> list[dict]:
+    """Merge this run's findings into the history file and return records, newest first."""
+    path = Path(path)
+    now = now or datetime.now(timezone.utc)
+    stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    hist: dict[str, dict] = {}
+    if path.exists():
+        try:
+            hist = {r["key"]: r for r in json.loads(path.read_text()) if isinstance(r, dict) and "key" in r}
+        except (json.JSONDecodeError, TypeError):
+            hist = {}
+    for f in findings:
+        rec = to_record(f, stamp)
+        if f.key in hist:
+            rec["first_seen"] = hist[f.key].get("first_seen", stamp)
+            rec["score"] = max(rec["score"], hist[f.key].get("score", 0))
+        hist[f.key] = rec
+    cutoff = (now - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    records = [r for r in hist.values() if r.get("last_seen", "") >= cutoff]
+    records.sort(key=lambda r: (r.get("first_seen", ""), r.get("score", 0)), reverse=True)
+    records = records[:MAX_ROWS]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(records, indent=1))
+    return records
+
+
+# -------------------------------------------------------------- render ---
+def _e(s) -> str:
+    return html.escape(str(s), quote=True)
+
+
+def _a(url: str, text: str, cls: str = "") -> str:
+    url = safe_url(url)
+    if not url:
+        return _e(text)
+    c = f' class="{cls}"' if cls else ""
+    return f'<a{c} href="{_e(url)}" rel="noopener noreferrer nofollow" target="_blank">{_e(text)}</a>'
+
+
+def _score_class(score: float) -> str:
+    return "hot" if score >= 60 else "warm" if score >= 35 else "mild"
+
+
+def _row(r: dict) -> str:
+    cve = r.get("cve")
+    main_url = safe_url(r.get("url")) or (f"https://nvd.nist.gov/vuln/detail/{cve}" if cve else "")
+    ident = cve or r.get("key", "")
+    badges = []
+    if r.get("exploited"):
+        badges.append('<span class="badge kev" title="Listed in CISA Known Exploited Vulnerabilities">Exploited</span>')
+    if r.get("ransomware"):
+        badges.append('<span class="badge ransom" title="Known use in ransomware campaigns">Ransomware</span>')
+    if r.get("trending"):
+        hype = r.get("hype")
+        label = f"Trending {hype:.0f}" if isinstance(hype, (int, float)) else "Trending"
+        badges.append(f'<span class="badge trend" title="Trending on social media (cvemon hype score)">{_e(label)}</span>')
+    sev = r.get("severity")
+    if sev in ("critical", "high", "medium", "moderate", "low"):
+        badges.append(f'<span class="badge sev-{_e(sev)}">{_e(sev.capitalize())}</span>')
+    cvss = r.get("cvss")
+    cvss_txt = f"{cvss:.1f}" if isinstance(cvss, (int, float)) else "–"
+
+    links = [_a(u, SOURCE_LABEL.get(s, s)) for s, u in r.get("links", {}).items()]
+    if cve:
+        links.append(_a(f"https://nvd.nist.gov/vuln/detail/{cve}", "NVD"))
+    title = r.get("title", "")
+    if cve and title.startswith(cve):
+        title = title[len(cve):].lstrip(" :-–") or title
+    summary = r.get("summary", "")
+    products = ", ".join(r.get("products", []))
+    detail = ""
+    if summary or products:
+        detail = '<details><summary>Details</summary>'
+        if summary:
+            detail += f"<p>{_e(summary)}</p>"
+        if products:
+            detail += f'<p class="muted">Affects: {_e(products)}</p>'
+        detail += "</details>"
+    seen = r.get("first_seen", "")
+    return (
+        "<tr>"
+        f'<td class="id">{_a(main_url, ident, "cve")}</td>'
+        f'<td class="title"><div>{_e(title)}</div>{detail}</td>'
+        f'<td class="num"><span class="score {_score_class(r.get("score", 0))}">{r.get("score", 0):.0f}</span></td>'
+        f'<td class="num">{_e(cvss_txt)}</td>'
+        f'<td class="badges">{"".join(badges) or "<span class=muted>–</span>"}</td>'
+        f'<td class="links">{" · ".join(links)}</td>'
+        f'<td class="seen"><time datetime="{_e(seen)}">{_e(seen[:16].replace("T", " "))}</time></td>'
+        "</tr>"
+    )
+
+
+def render_html(records: list[dict], generated: str, repo_url: str = "") -> str:
+    total = len(records)
+    exploited = sum(1 for r in records if r.get("exploited"))
+    trending = sum(1 for r in records if r.get("trending"))
+    critical = sum(1 for r in records if r.get("severity") == "critical" or (r.get("cvss") or 0) >= 9)
+    rows = "\n".join(_row(r) for r in records) or (
+        '<tr><td colspan="7" class="empty">No findings yet. The next run will fill this in.</td></tr>')
+    repo_link = _a(repo_url, "Source on GitHub") if safe_url(repo_url) else ""
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{CSP}">
+<meta name="referrer" content="no-referrer">
+<title>Security findings: what's viral and exploited right now</title>
+<meta name="description" content="Recent trending and actively exploited vulnerabilities, merged from cvemon, CISA KEV and GitHub advisories. Updated every 30 minutes.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Security findings</h1>
+    <p class="lede">Vulnerabilities people are talking about and attackers are using, merged from
+    <a href="https://cvemon.intruder.io/" rel="noopener noreferrer" target="_blank">cvemon</a>,
+    <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" rel="noopener noreferrer" target="_blank">CISA KEV</a> and
+    <a href="https://github.com/advisories" rel="noopener noreferrer" target="_blank">GitHub advisories</a>,
+    scored and refreshed every 30 minutes. The last {KEEP_DAYS} days are shown.</p>
+    <p class="meta">Updated <time datetime="{_e(generated)}">{_e(generated[:16].replace("T", " "))} UTC</time>
+    {"· " + repo_link if repo_link else ""} · <a href="findings.json">JSON</a></p>
+  </div>
+</header>
+<main class="wrap">
+  <section class="stats" aria-label="Summary">
+    <div class="stat"><span class="n">{total}</span><span class="l">findings</span></div>
+    <div class="stat kev"><span class="n">{exploited}</span><span class="l">exploited in the wild</span></div>
+    <div class="stat trend"><span class="n">{trending}</span><span class="l">trending</span></div>
+    <div class="stat crit"><span class="n">{critical}</span><span class="l">critical</span></div>
+  </section>
+  <div class="table-wrap">
+  <table>
+    <thead><tr>
+      <th scope="col">ID</th><th scope="col">Finding</th><th scope="col" class="num">Score</th>
+      <th scope="col" class="num">CVSS</th><th scope="col">Signals</th><th scope="col">Sources</th>
+      <th scope="col">First seen (UTC)</th>
+    </tr></thead>
+    <tbody>
+{rows}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted foot">Score: trending +20, cvemon hype × 0.5, exploited +30, ransomware +10,
+  severity critical/high +25/+15, CVSS ≥ 9 +15. Data comes from public feeds and is shown as is.</p>
+</main>
+</body>
+</html>
+"""
+
+
+STYLE = """:root{--bg:#0d1117;--panel:#161b22;--line:#30363d;--fg:#e6edf3;--muted:#8b949e;--link:#58a6ff;
+--red:#f85149;--orange:#f0883e;--yellow:#d29922;--purple:#bc8cff;--green:#3fb950}
+@media (prefers-color-scheme:light){:root{--bg:#fff;--panel:#f6f8fa;--line:#d0d7de;--fg:#1f2328;--muted:#59636e;
+--link:#0969da;--red:#cf222e;--orange:#bc4c00;--yellow:#9a6700;--purple:#8250df;--green:#1a7f37}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--link);text-decoration:none}a:hover{text-decoration:underline}
+.wrap{max-width:1200px;margin:0 auto;padding:0 20px}
+header{border-bottom:1px solid var(--line);padding:32px 0 20px;background:var(--panel)}
+h1{margin:0 0 8px;font-size:28px;letter-spacing:-.01em}
+.lede{margin:0 0 8px;max-width:760px;color:var(--fg)}
+.meta,.muted{color:var(--muted)}.meta{font-size:13px;margin:0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:24px 0}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.stat .n{display:block;font-size:28px;font-weight:650;font-variant-numeric:tabular-nums}
+.stat .l{color:var(--muted);font-size:13px}
+.stat.kev .n{color:var(--red)}.stat.trend .n{color:var(--orange)}.stat.crit .n{color:var(--purple)}
+.table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{position:sticky;top:0;background:var(--panel);font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--panel)}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.id{white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+td.title{min-width:280px}
+td.seen,td.links{white-space:nowrap;font-size:13px}td.seen{color:var(--muted)}
+.score{display:inline-block;min-width:34px;padding:1px 8px;border-radius:999px;font-weight:600;text-align:center}
+.score.hot{background:color-mix(in srgb,var(--red) 20%,transparent);color:var(--red)}
+.score.warm{background:color-mix(in srgb,var(--orange) 20%,transparent);color:var(--orange)}
+.score.mild{background:color-mix(in srgb,var(--muted) 18%,transparent);color:var(--muted)}
+.badges{min-width:150px}
+.badge{display:inline-block;margin:0 4px 4px 0;padding:1px 8px;border-radius:999px;font-size:12px;
+border:1px solid currentColor;white-space:nowrap}
+.badge.kev{color:var(--red)}.badge.ransom{color:var(--purple)}.badge.trend{color:var(--orange)}
+.badge.sev-critical{color:var(--purple)}.badge.sev-high{color:var(--red)}
+.badge.sev-medium,.badge.sev-moderate{color:var(--yellow)}.badge.sev-low{color:var(--green)}
+details summary{cursor:pointer;color:var(--muted);font-size:13px;margin-top:4px}
+details p{margin:6px 0 0;font-size:13px}
+.empty{text-align:center;color:var(--muted);padding:40px}
+.foot{font-size:13px;margin:16px 0 40px}
+"""
+
+
+def write_site(outdir: str | Path, records: list[dict], generated: datetime | None = None,
+               repo_url: str = "") -> None:
+    """Write index.html, style.css and findings.json into outdir."""
+    out = Path(outdir)
+    out.mkdir(parents=True, exist_ok=True)
+    stamp = (generated or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    (out / "index.html").write_text(render_html(records, stamp, repo_url), encoding="utf-8")
+    (out / "style.css").write_text(STYLE, encoding="utf-8")
+    public = {"generated": stamp, "findings": records}
+    (out / "findings.json").write_text(json.dumps(public, indent=1), encoding="utf-8")
+    (out / ".nojekyll").write_text("", encoding="utf-8")

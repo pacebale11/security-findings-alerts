@@ -9,7 +9,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from . import engine, slack, sources
+from . import engine, site, slack, sources
 from .state import State
 
 
@@ -25,6 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--config", default=os.environ.get("SECALERTS_CONFIG", "config.toml"))
     p.add_argument("--dry-run", action="store_true", help="print findings, don't send or save state")
     p.add_argument("--json", action="store_true", help="print findings as JSON")
+    p.add_argument("--site", metavar="DIR", help="also write a static web page of recent findings to DIR")
     args = p.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
@@ -32,7 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     webhook = os.environ.get("SLACK_WEBHOOK_URL") or cfg.get("slack", {}).get("webhook_url")
     state = State(os.environ.get("SECALERTS_STATE", cfg.get("state_file", "state/seen.json")))
 
-    picked = [f for f in engine.select(sources.collect(cfg), cfg) if state.is_new(f.key)]
+    selected = engine.select(sources.collect(cfg), cfg)
+    picked = [f for f in selected if state.is_new(f.key)]
     for f in picked:
         logging.info("  %5.1f %s %s", f.score, f.cve or f.key, f.title[:80])
     logging.info("%d new findings to send", len(picked))
@@ -43,6 +45,16 @@ def main(argv: list[str] | None = None) -> int:
     elif args.dry_run or not webhook:
         for f in picked:
             print(f"[{f.score:5.1f}] {f.cve or f.key}  {f.title[:90]}  ({', '.join(sorted(f.sources))})")
+
+    if args.site:
+        history = Path(state.path).parent / "history.json"
+        if args.dry_run:
+            records = [site.to_record(f, "") for f in selected]
+        else:
+            records = site.update_history(history, selected)
+        repo = os.environ.get("GITHUB_REPOSITORY", "")
+        site.write_site(args.site, records, repo_url=f"https://github.com/{repo}" if repo else "")
+        logging.info("Wrote web page with %d findings to %s", len(records), args.site)
 
     if args.dry_run:
         return 0
