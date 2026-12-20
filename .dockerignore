@@ -1,0 +1,5 @@
+state/
+config.toml
+.git
+tests
+__pycache__

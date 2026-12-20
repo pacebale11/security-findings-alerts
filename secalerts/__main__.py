@@ -1,0 +1,59 @@
+"""CLI: python -m secalerts [--config config.toml] [--dry-run]"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import sys
+import tomllib
+from pathlib import Path
+
+from . import engine, slack, sources
+from .state import State
+
+
+def load_config(path: str | None) -> dict:
+    if path and Path(path).exists():
+        with open(path, "rb") as fh:
+            return tomllib.load(fh)
+    return {}
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="secalerts", description="Send viral security findings to Slack")
+    p.add_argument("--config", default=os.environ.get("SECALERTS_CONFIG", "config.toml"))
+    p.add_argument("--dry-run", action="store_true", help="print findings, don't send or save state")
+    p.add_argument("--json", action="store_true", help="print findings as JSON")
+    args = p.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    cfg = load_config(args.config)
+    webhook = os.environ.get("SLACK_WEBHOOK_URL") or cfg.get("slack", {}).get("webhook_url")
+    state = State(os.environ.get("SECALERTS_STATE", cfg.get("state_file", "state/seen.json")))
+
+    picked = [f for f in engine.select(sources.collect(cfg), cfg) if state.is_new(f.key)]
+    logging.info("%d new findings to send", len(picked))
+
+    if args.json:
+        print(json.dumps([{**f.__dict__, "sources": sorted(f.sources), "products": sorted(f.products)}
+                          for f in picked], indent=2, default=str))
+    elif args.dry_run or not webhook:
+        for f in picked:
+            print(f"[{f.score:5.1f}] {f.cve or f.key}  {f.title[:90]}  ({', '.join(sorted(f.sources))})")
+
+    if args.dry_run:
+        return 0
+    if not webhook:
+        logging.warning("No SLACK_WEBHOOK_URL set; printed findings instead of sending")
+        return 0
+    if picked:
+        slack.send(webhook, picked)
+    for f in picked:
+        state.mark(f.key)
+    state.save()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

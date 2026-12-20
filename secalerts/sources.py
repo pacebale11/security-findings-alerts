@@ -1,0 +1,179 @@
+"""Fetchers for each source. Each returns a list of Finding.
+
+The parse_* functions take raw data so they can be tested offline.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+
+from . import http
+from .models import Finding
+
+log = logging.getLogger(__name__)
+
+CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
+HYPE_RE = re.compile(r"hype(?:\s*score)?\D{0,20}?(\d{1,3}(?:\.\d+)?)", re.I)
+
+CVEMON_RSS = "https://cvemon.intruder.io/rss"
+KEV_JSON = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+GHSA_API = "https://api.github.com/advisories"
+
+
+# ---------------------------------------------------------------- cvemon ---
+def parse_rss(xml_bytes: bytes, source: str) -> list[Finding]:
+    """Generic RSS 2.0 / Atom parser. Pulls CVE ids and an optional hype score."""
+    root = ET.fromstring(xml_bytes)
+    items = root.findall(".//item") or root.findall(".//{http://www.w3.org/2005/Atom}entry")
+    out: list[Finding] = []
+    for it in items:
+        title = _text(it, "title") or ""
+        link = _text(it, "link") or _atom_link(it) or ""
+        desc = _text(it, "description") or _text(it, "{http://www.w3.org/2005/Atom}summary") or ""
+        pub = _text(it, "pubDate") or _text(it, "{http://www.w3.org/2005/Atom}updated")
+        cves = sorted({c.upper() for c in CVE_RE.findall(" ".join([title, link, desc]))})
+        hype = None
+        m = HYPE_RE.search(desc) or HYPE_RE.search(title)
+        if m:
+            hype = min(float(m.group(1)), 100.0)
+        clean_desc = re.sub(r"<[^>]+>", " ", desc)
+        clean_desc = re.sub(r"\s+", " ", clean_desc).strip()
+        keys = cves or [link or title]
+        for cve in keys:
+            is_cve = bool(CVE_RE.fullmatch(cve))
+            out.append(
+                Finding(
+                    key=cve,
+                    cve=cve if is_cve else None,
+                    title=title or cve,
+                    url=link,
+                    summary=clean_desc[:500],
+                    sources={source},
+                    hype=hype if hype is not None else (50.0 if source == "cvemon" else None),
+                    published=pub,
+                    links={source: link} if link else {},
+                )
+            )
+    return out
+
+
+def fetch_cvemon(url: str = CVEMON_RSS) -> list[Finding]:
+    return parse_rss(http.get(url), "cvemon")
+
+
+def _text(el: ET.Element, tag: str) -> str | None:
+    child = el.find(tag)
+    return child.text.strip() if child is not None and child.text else None
+
+
+def _atom_link(el: ET.Element) -> str | None:
+    child = el.find("{http://www.w3.org/2005/Atom}link")
+    return child.get("href") if child is not None else None
+
+
+# ------------------------------------------------------------- CISA KEV ---
+def parse_kev(data: dict, since_days: int = 7, now: datetime | None = None) -> list[Finding]:
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=since_days)).date()
+    out = []
+    for v in data.get("vulnerabilities", []):
+        try:
+            added = datetime.strptime(v.get("dateAdded", ""), "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if added < cutoff:
+            continue
+        cve = v["cveID"].upper()
+        url = f"https://nvd.nist.gov/vuln/detail/{cve}"
+        out.append(
+            Finding(
+                key=cve,
+                cve=cve,
+                title=v.get("vulnerabilityName") or cve,
+                url=url,
+                summary=v.get("shortDescription", ""),
+                sources={"cisa_kev"},
+                in_kev=True,
+                ransomware=str(v.get("knownRansomwareCampaignUse", "")).lower() == "known",
+                products={p for p in (v.get("vendorProject"), v.get("product")) if p},
+                published=v.get("dateAdded"),
+                links={"cisa_kev": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"},
+            )
+        )
+    return out
+
+
+def fetch_kev(since_days: int = 7, url: str = KEV_JSON) -> list[Finding]:
+    return parse_kev(http.get_json(url), since_days)
+
+
+# -------------------------------------------------- GitHub advisories ---
+def parse_ghsa(items: list[dict]) -> list[Finding]:
+    out = []
+    for a in items:
+        cve = (a.get("cve_id") or "").upper() or None
+        pkgs = set()
+        for vuln in a.get("vulnerabilities") or []:
+            pkg = (vuln or {}).get("package") or {}
+            if pkg.get("name"):
+                pkgs.add(pkg["name"])
+            if pkg.get("ecosystem"):
+                pkgs.add(f"{pkg['ecosystem']}:{pkg.get('name', '')}")
+        cvss = ((a.get("cvss") or {}).get("score")) or None
+        url = a.get("html_url") or ""
+        out.append(
+            Finding(
+                key=cve or a.get("ghsa_id", url),
+                cve=cve,
+                title=a.get("summary") or cve or a.get("ghsa_id", ""),
+                url=url,
+                summary=(a.get("description") or "")[:500],
+                sources={"github"},
+                severity=a.get("severity"),
+                cvss=float(cvss) if cvss else None,
+                products=pkgs,
+                published=a.get("published_at"),
+                links={"github": url} if url else {},
+            )
+        )
+    return out
+
+
+def fetch_github(since_days: int = 2, min_severity: str = "high") -> list[Finding]:
+    since = (datetime.now(timezone.utc) - timedelta(days=since_days)).strftime("%Y-%m-%d")
+    sevs = {"critical": ["critical"], "high": ["critical", "high"]}.get(
+        min_severity, ["critical", "high", "medium"]
+    )
+    items: list[dict] = []
+    for sev in sevs:
+        url = f"{GHSA_API}?type=reviewed&severity={sev}&published=%3E%3D{since}&per_page=100"
+        items += http.get_json(url, http.github_headers())
+    return parse_ghsa(items)
+
+
+# ------------------------------------------------------------------ all ---
+def collect(cfg: dict) -> list[Finding]:
+    s = cfg.get("sources", {})
+    jobs = []
+    if s.get("cvemon", True):
+        jobs.append(("cvemon", lambda: fetch_cvemon(s.get("cvemon_url", CVEMON_RSS))))
+    if s.get("cisa_kev", True):
+        jobs.append(("cisa_kev", lambda: fetch_kev(s.get("kev_days", 7))))
+    if s.get("github", True):
+        jobs.append(
+            ("github", lambda: fetch_github(s.get("github_days", 2), s.get("github_min_severity", "high")))
+        )
+    for extra in s.get("extra_rss", []):
+        jobs.append((extra, lambda u=extra: parse_rss(http.get(u), "rss")))
+
+    findings: list[Finding] = []
+    for name, job in jobs:
+        try:
+            got = job()
+            log.info("%s: %d findings", name, len(got))
+            findings += got
+        except Exception as e:  # one broken source must not stop the others
+            log.warning("source %s failed: %s", name, e)
+    return findings
