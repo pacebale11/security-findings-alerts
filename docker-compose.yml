@@ -1,0 +1,19 @@
+# Runs both parts: scheduled alerts + the /cve and /trending bot.
+# Put your tokens in a .env file next to this one (see README).
+services:
+  alerts:
+    build: .
+    env_file: .env
+    volumes:
+      - ./config.toml:/app/config.toml:ro
+      - state:/app/state
+    restart: unless-stopped
+  bot:
+    build: .
+    command: ["python", "-m", "secalerts.bot"]
+    env_file: .env
+    volumes:
+      - ./config.toml:/app/config.toml:ro
+    restart: unless-stopped
+volumes:
+  state:
