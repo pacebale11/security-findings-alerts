@@ -9,6 +9,8 @@ SOURCE_LABEL = {"cvemon": "Trending", "cisa_kev": "CISA KEV", "github": "GitHub"
 
 def _badges(f: Finding) -> str:
     b = []
+    if f.watch_hits:
+        b.append(f":dart: your stack: {_esc(', '.join(f.watch_hits[:5]))}")
     if f.hype is not None and "cvemon" in f.sources:
         b.append(f":fire: hype {f.hype:.0f}")
     if f.in_kev:
