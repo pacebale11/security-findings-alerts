@@ -1,18 +1,64 @@
 # security-findings-alerts
 
-Get the security findings people are actually talking about, sent to Slack.
+[![tests](https://github.com/pacebale11/security-findings-alerts/actions/workflows/test.yml/badge.svg)](https://github.com/pacebale11/security-findings-alerts/actions/workflows/test.yml)
+[![security alerts](https://github.com/pacebale11/security-findings-alerts/actions/workflows/alerts.yml/badge.svg)](https://github.com/pacebale11/security-findings-alerts/actions/workflows/alerts.yml)
+![python](https://img.shields.io/badge/python-3.11%2B-blue)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-It combines three free sources, merges duplicates, scores each finding, and posts only the important new ones:
+**Get the security vulnerabilities people are actually talking about, in Slack, before your coworkers ask.**
+
+New CVEs are published by the hundreds every day. Most don't matter to you. This tool watches what is
+*trending* in the security community, what is *confirmed exploited*, and what is *critical* in open-source
+packages, merges them into one ranked feed, and posts only what's new to Slack. You can also ask it
+about any CVE from Slack with `/cve` and `/trending`.
+
+## Features
+
+- **Three free sources, merged:** social-media hype (Intruder cvemon), exploited-in-the-wild (CISA KEV), and package advisories (GitHub).
+- **Scoring** that rewards findings that are both viral and exploited, so the important ones rise to the top.
+- **No duplicates:** remembers what it already sent.
+- **Optional watchlist** to only hear about the software you use.
+- **Slack alerts** via incoming webhook, plus **`/cve` and `/trending` slash commands** (Socket Mode, no public URL needed).
+- **Runs anywhere:** free on GitHub Actions, or Docker / Docker Compose on any server.
+- **Small and dependency-free core:** the alert job uses only the Python standard library.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[cvemon RSS<br/>trending on social media] --> M
+    B[CISA KEV<br/>exploited in the wild] --> M
+    C[GitHub Advisories<br/>critical / high packages] --> M
+    M[Merge by CVE id] --> S[Score and filter]
+    S --> D{Already sent?}
+    D -- no --> W[Slack webhook alert]
+    U[/cve and /trending in Slack/] --> BOT[Slack bot] --> M
+```
 
 | Source | What it tells you |
 |---|---|
 | [Intruder cvemon](https://cvemon.intruder.io/) RSS | CVEs trending on social media (hype score) |
 | [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | CVEs confirmed exploited in the wild, ransomware use |
 | [GitHub Security Advisories](https://github.com/advisories) | New critical/high advisories with affected packages |
+| [NVD](https://nvd.nist.gov/) (`/cve` only) | Description and CVSS for any CVE |
 
 You can add any extra RSS feed (for example breach news) in the config.
 
 The alerts need only the Python 3.11+ standard library. The Slack command bot needs `slack_bolt`.
+
+## Project layout
+
+```
+secalerts/
+  sources.py    fetch and parse each feed
+  engine.py     merge, score, filter
+  slack.py      Slack message formatting and sending
+  state.py      remembers sent alerts
+  commands.py   /cve and /trending logic
+  bot.py        Slack bot (slack_bolt, Socket Mode)
+  __main__.py   CLI: python -m secalerts
+tests/          offline unit tests with fixtures
+```
 
 ## Quick start (local)
 
@@ -121,3 +167,11 @@ python -m unittest discover -s tests -v
 - Read a `requirements.txt` / `package.json` to build the watchlist automatically
 - Small web page listing recent findings
 - Optional AI summary of each finding
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for how secrets are handled and how to report a vulnerability.
+
+## License
+
+[MIT](LICENSE)

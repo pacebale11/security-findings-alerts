@@ -64,6 +64,15 @@ class Tests(unittest.TestCase):
         self.assertIn("CVE-2026-1111", payload["text"])
         self.assertIn("exploited in the wild", json.dumps(payload["blocks"]))
 
+    def test_slack_link_injection(self):
+        from secalerts.models import Finding
+        f = Finding(key="x", title="<!channel> hi", url="https://e.com/a|<!here>",
+                    links={"rss": "javascript:alert(1)"})
+        text = json.dumps(slack.format_blocks([f]))
+        self.assertNotIn("<!channel>", text)
+        self.assertNotIn("<!here>", text)
+        self.assertNotIn("javascript:", text)
+
     def test_state(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
