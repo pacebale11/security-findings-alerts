@@ -7,9 +7,10 @@ import logging
 import os
 import sys
 import tomllib
+from datetime import datetime, timezone
 from pathlib import Path
 
-from . import engine, site, slack, sources
+from . import engine, http, site, slack, sources
 from .state import State
 
 
@@ -48,12 +49,23 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.site:
         history = Path(state.path).parent / "history.json"
+        now = datetime.now(timezone.utc)
         if args.dry_run:
-            records = [site.to_record(f, "") for f in selected]
+            records = [site.to_record(f, now.strftime(site.STAMP)) for f in selected]
         else:
-            records = site.update_history(history, selected)
+            seed = None
+            site_url = os.environ.get("SECALERTS_SITE_URL", "")
+            if not history.exists() and site_url.startswith("https://"):
+                # Archive lost (e.g. Actions cache evicted): rebuild it from the published page.
+                try:
+                    seed = site.load_records(http.get_json(site_url.rstrip("/") + "/findings.json"))
+                    logging.info("Restored %d archived findings from %s", len(seed), site_url)
+                except Exception as e:
+                    logging.warning("Could not restore archive from %s: %s", site_url, e)
+            keep = int(cfg.get("site", {}).get("keep_days", site.KEEP_DAYS))
+            records = site.update_history(history, selected, now, seed=seed, keep_days=keep)
         repo = os.environ.get("GITHUB_REPOSITORY", "")
-        site.write_site(args.site, records, repo_url=f"https://github.com/{repo}" if repo else "")
+        site.write_site(args.site, records, now, repo_url=f"https://github.com/{repo}" if repo else "")
         logging.info("Wrote web page with %d findings to %s", len(records), args.site)
 
     if args.dry_run:

@@ -60,11 +60,11 @@ class SiteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "history.json"
             old = Finding(key="OLD", title="old", url="https://e.com", score=40)
-            site.update_history(path, [old, evil()], NOW - timedelta(days=40))
+            site.update_history(path, [old, evil()], NOW - timedelta(days=100))
             site.update_history(path, [evil()], NOW - timedelta(days=1))
             recs = site.update_history(path, [], NOW)
             self.assertEqual([r["key"] for r in recs], ["CVE-2026-1234"])
-            self.assertEqual(recs[0]["first_seen"], "2026-11-10T12:00:00Z")
+            self.assertEqual(recs[0]["first_seen"], "2026-09-11T12:00:00Z")
             self.assertEqual(recs[0]["last_seen"], "2026-12-19T12:00:00Z")
 
     def test_write_site_outputs_only_public_files(self):
@@ -82,7 +82,7 @@ class SiteTests(unittest.TestCase):
         self.assertEqual(page.count("<script"), 1)
         self.assertIn('<script src="app.js" defer></script>', page)
         self.assertIn("script-src 'self'", page)
-        self.assertIn('data-flags="exploited trending critical"', page)
+        self.assertIn('data-flags="exploited trending critical active"', page)
         self.assertIn('data-sev=""', page)  # unknown severity value dropped
         attr = page.split('data-search="', 1)[1].split('"', 1)[0]
         self.assertNotIn("<", attr)
@@ -92,6 +92,52 @@ class SiteTests(unittest.TestCase):
         for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "Function(",
                     "fetch(", "XMLHttpRequest", "setAttribute(\"on"):
             self.assertNotIn(bad, site.APP_JS, bad)
+
+    def test_exploited_is_sticky_and_dated(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "h.json"
+            f = Finding(key="CVE-2026-5555", cve="CVE-2026-5555", title="Fortinet thing", url="https://e.com",
+                        sources={"cvemon"}, cvss=9.6, score=40)
+            site.update_history(path, [f], NOW - timedelta(days=3))
+            kev = Finding(key="CVE-2026-5555", cve="CVE-2026-5555", title="Fortinet thing", url="https://e.com",
+                          sources={"cisa_kev"}, in_kev=True, score=50)
+            site.update_history(path, [kev], NOW - timedelta(days=1))
+            recs = site.update_history(path, [], NOW)  # gone from all feeds: still archived
+            r = recs[0]
+            self.assertTrue(r["exploited"])
+            self.assertEqual(r["sources"], ["cisa_kev", "cvemon"])  # details from both sources kept
+            self.assertEqual(r["first_seen"], "2026-12-17T12:00:00Z")
+            self.assertEqual(r["exploited_at"], "2026-12-19T12:00:00Z")
+            self.assertEqual(r["cvss"], 9.6)
+            page = site.render_html(recs, "2026-12-21T12:00:00Z")  # 2 days after last listed
+            self.assertIn("Exploited since Dec 19", page)
+            self.assertIn('<tr class=past', page)
+            self.assertIn("last listed Dec 19", page)
+            self.assertNotIn(" active\"", page)
+            # Already exploited when first seen: no "since" date.
+            site.update_history(Path(d) / "h2.json", [kev], NOW)
+            self.assertIsNone(json.loads((Path(d) / "h2.json").read_text())[0]["exploited_at"])
+
+    def test_seed_from_published_json_is_revalidated(self):
+        published = {"generated": "x", "findings": [
+            {"key": "CVE-2026-7777", "cve": "CVE-2026-7777", "title": "<b>t</b>", "url": "javascript:x",
+             "summary": 5, "score": "99", "exploited": "yes", "severity": "<evil>", "cvss": 9.1,
+             "products": ["a", 3], "sources": ["cvemon"], "links": {"cvemon": "data:x", "ok": "https://e.com"},
+             "first_seen": "2026-12-01T00:00:00Z", "last_seen": "2026-12-19T00:00:00Z"},
+            {"key": "bad", "first_seen": "yesterday", "last_seen": "2026-12-19T00:00:00Z"},
+            "junk", None]}
+        seed = site.load_records(published)
+        self.assertEqual(len(seed), 1)
+        r = seed[0]
+        self.assertEqual((r["url"], r["summary"], r["score"], r["exploited"], r["severity"]), ("", "", 0.0, False, None))
+        self.assertEqual(r["products"], ["a"])
+        self.assertEqual(r["links"], {"ok": "https://e.com"})
+        with tempfile.TemporaryDirectory() as d:
+            recs = site.update_history(Path(d) / "h.json", [], NOW, seed=seed)
+            self.assertEqual([x["key"] for x in recs], ["CVE-2026-7777"])
+            # an existing local archive wins over the seed
+            recs = site.update_history(Path(d) / "h.json", [], NOW, seed=[])
+            self.assertEqual(len(recs), 1)
 
     def test_empty_page(self):
         self.assertIn("No findings yet", site.render_html([], "2026-12-20T12:00:00Z"))

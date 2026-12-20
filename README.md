@@ -129,8 +129,15 @@ Sent history is kept in the Actions cache, so you won't get duplicates.
 
 The same workflow can publish a page listing the last 30 days of findings, with score, CVSS,
 exploited / ransomware / trending signals and source links, plus a `findings.json` for other tools.
+It shows what is **active now** and keeps a **90-day archive**: a finding stays searchable for 90 days after
+the last source listed it, with when it first appeared and, if CISA later confirmed exploitation, since when
+(`Exploited since Dec 18`). Set `[site] keep_days` to change the window.
 You can search it (press `/`) and filter by exploited, trending, ransomware and severity; filters are kept in the
-URL, so a filtered view can be shared, e.g. `#f=exploited&sev=high`.
+URL, so a filtered view can be shared, e.g. `#f=exploited&sev=high` or `#view=all&q=fortinet`.
+
+The archive lives in the Actions cache next to the sent-alert history, so no bot commits land in the repo.
+If the cache is ever evicted, the next run rebuilds the archive from the published `findings.json`
+(set the `SITE_URL` variable if you use a custom domain).
 
 1. The repository must be public (or on a plan that allows Pages for private repos).
 2. *Settings → Pages → Build and deployment → Source:* **GitHub Actions**.
