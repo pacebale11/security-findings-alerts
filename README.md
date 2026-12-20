@@ -129,6 +129,8 @@ Sent history is kept in the Actions cache, so you won't get duplicates.
 
 The same workflow can publish a page listing the last 30 days of findings, with score, CVSS,
 exploited / ransomware / trending signals and source links, plus a `findings.json` for other tools.
+You can search it (press `/`) and filter by exploited, trending, ransomware and severity; filters are kept in the
+URL, so a filtered view can be shared, e.g. `#f=exploited&sev=high`.
 
 1. The repository must be public (or on a plan that allows Pages for private repos).
 2. *Settings → Pages → Build and deployment → Source:* **GitHub Actions**.
@@ -138,7 +140,7 @@ exploited / ransomware / trending signals and source links, plus a `findings.jso
 Build it locally with `python -m secalerts --dry-run --site _site` and open `_site/index.html`.
 
 The page is static and safe to publish: all feed text is HTML-escaped, only `http(s)` links are kept,
-it loads no JavaScript and sets a strict Content-Security-Policy, and only finding data is written
+search and filters run in one small same-site script (`app.js`) that never builds HTML from feed data, a strict Content-Security-Policy allows only that script and the page's own stylesheet, and only finding data is written
 to the output (never the config, webhook or tokens). The deploy job gets only `pages: write` and
 `id-token: write`.
 

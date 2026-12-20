@@ -34,10 +34,10 @@ class SiteTests(unittest.TestCase):
                     "https://a.com/\nx", "vbscript:x", "", None]:
             self.assertEqual(site.safe_url(bad), "", bad)
 
-    def test_html_is_escaped_and_scriptless(self):
+    def test_html_is_escaped_with_no_inline_script(self):
         rec = site.to_record(evil(), "2026-12-20T12:00:00Z")
         page = site.render_html([rec], "2026-12-20T12:00:00Z", "https://github.com/o/r")
-        self.assertNotIn("<script", page)
+        self.assertEqual(page.replace('<script src="app.js" defer></script>', "").count("<script"), 0)
         self.assertNotIn("<iframe", page)
         self.assertNotIn("<img", page)
         self.assertNotIn("<b>pkg", page)
@@ -71,10 +71,27 @@ class SiteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             site.write_site(d, [site.to_record(evil(), "t")], NOW)
             self.assertEqual(sorted(p.name for p in Path(d).iterdir()),
-                             [".nojekyll", "findings.json", "index.html", "style.css"])
+                             [".nojekyll", "app.js", "findings.json", "index.html", "style.css"])
             data = json.loads((Path(d) / "findings.json").read_text())
             self.assertEqual(data["generated"], "2026-12-20T12:00:00Z")
             self.assertEqual(len(data["findings"]), 1)
+
+    def test_search_data_is_escaped_and_script_is_same_origin(self):
+        rec = site.to_record(evil(), "2026-12-20T12:00:00Z")
+        page = site.render_html([rec], "2026-12-20T12:00:00Z")
+        self.assertEqual(page.count("<script"), 1)
+        self.assertIn('<script src="app.js" defer></script>', page)
+        self.assertIn("script-src 'self'", page)
+        self.assertIn('data-flags="exploited trending critical"', page)
+        self.assertIn('data-sev=""', page)  # unknown severity value dropped
+        attr = page.split('data-search="', 1)[1].split('"', 1)[0]
+        self.assertNotIn("<", attr)
+        self.assertIn("&lt;script&gt;", attr)
+
+    def test_app_js_never_builds_html(self):
+        for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "Function(",
+                    "fetch(", "XMLHttpRequest", "setAttribute(\"on"):
+            self.assertNotIn(bad, site.APP_JS, bad)
 
     def test_empty_page(self):
         self.assertIn("No findings yet", site.render_html([], "2026-12-20T12:00:00Z"))

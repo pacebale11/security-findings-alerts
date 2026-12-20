@@ -2,7 +2,8 @@
 
 Everything here comes from public feeds, so treat it as untrusted:
 - all text is HTML-escaped, and only http(s) links are kept;
-- the page loads no scripts and ships a strict Content-Security-Policy;
+- the page loads only its own small search script (app.js), never builds HTML from feed data
+  in it, and ships a strict Content-Security-Policy;
 - only finding data is written: no config, webhook or token ever reaches the output.
 """
 from __future__ import annotations
@@ -21,9 +22,10 @@ SOURCE_LABEL = {"cvemon": "Trending", "cisa_kev": "CISA KEV", "github": "GitHub"
 KEEP_DAYS = 30
 MAX_ROWS = 300
 
-# No scripts at all; styles only from our own stylesheet.
-CSP = ("default-src 'none'; style-src 'self'; img-src 'self' data:; "
-       "base-uri 'none'; form-action 'none'")
+# Only our own stylesheet and our own search script (app.js); no inline code, nothing external.
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+       "connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'")
+SEVERITIES = ("critical", "high", "medium", "moderate", "low")
 
 
 # ------------------------------------------------------------- history ---
@@ -102,6 +104,11 @@ def _a(url: str, text: str, cls: str = "") -> str:
     return f'<a{c} href="{_e(url)}" rel="noopener noreferrer nofollow" target="_blank">{_e(text)}</a>'
 
 
+def _is_critical(r: dict) -> bool:
+    cvss = r.get("cvss")
+    return r.get("severity") == "critical" or (isinstance(cvss, (int, float)) and cvss >= 9)
+
+
 def _score_class(score: float) -> str:
     return "hot" if score >= 60 else "warm" if score >= 35 else "mild"
 
@@ -120,7 +127,7 @@ def _row(r: dict) -> str:
         label = f"Trending {hype:.0f}" if isinstance(hype, (int, float)) else "Trending"
         badges.append(f'<span class="badge trend" title="Trending on social media (cvemon hype score)">{_e(label)}</span>')
     sev = r.get("severity")
-    if sev in ("critical", "high", "medium", "moderate", "low"):
+    if sev in SEVERITIES:
         badges.append(f'<span class="badge sev-{_e(sev)}">{_e(sev.capitalize())}</span>')
     cvss = r.get("cvss")
     cvss_txt = f"{cvss:.1f}" if isinstance(cvss, (int, float)) else "–"
@@ -142,8 +149,15 @@ def _row(r: dict) -> str:
             detail += f'<p class="muted">Affects: {_e(products)}</p>'
         detail += "</details>"
     seen = r.get("first_seen", "")
+    # Plain-text search index and filter flags for app.js (attribute-escaped).
+    search = " ".join([ident, r.get("title", ""), summary, products, *r.get("sources", [])]).lower()
+    flags = [k for k in ("exploited", "trending", "ransomware") if r.get(k)]
+    if _is_critical(r):
+        flags.append("critical")
+    sev_attr = sev if sev in SEVERITIES else ""
     return (
-        "<tr>"
+        f'<tr data-search="{_e(search[:2000])}" data-flags="{_e(" ".join(flags))}" '
+        f'data-sev="{_e(sev_attr)}" data-score="{r.get("score", 0):.0f}">'
         f'<td class="id">{_a(main_url, ident, "cve")}</td>'
         f'<td class="title"><div>{_e(title)}</div>{detail}</td>'
         f'<td class="num"><span class="score {_score_class(r.get("score", 0))}">{r.get("score", 0):.0f}</span></td>'
@@ -159,7 +173,7 @@ def render_html(records: list[dict], generated: str, repo_url: str = "") -> str:
     total = len(records)
     exploited = sum(1 for r in records if r.get("exploited"))
     trending = sum(1 for r in records if r.get("trending"))
-    critical = sum(1 for r in records if r.get("severity") == "critical" or (r.get("cvss") or 0) >= 9)
+    critical = sum(1 for r in records if _is_critical(r))
     rows = "\n".join(_row(r) for r in records) or (
         '<tr><td colspan="7" class="empty">No findings yet. The next run will fill this in.</td></tr>')
     repo_link = _a(repo_url, "Source on GitHub") if safe_url(repo_url) else ""
@@ -173,6 +187,7 @@ def render_html(records: list[dict], generated: str, repo_url: str = "") -> str:
 <title>Security findings: what's viral and exploited right now</title>
 <meta name="description" content="Recent trending and actively exploited vulnerabilities, merged from cvemon, CISA KEV and GitHub advisories. Updated every 30 minutes.">
 <link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
 </head>
 <body>
 <header>
@@ -194,6 +209,24 @@ def render_html(records: list[dict], generated: str, repo_url: str = "") -> str:
     <div class="stat trend"><span class="n">{trending}</span><span class="l">trending</span></div>
     <div class="stat crit"><span class="n">{critical}</span><span class="l">critical</span></div>
   </section>
+  <div class="controls" id="controls" hidden>
+    <input id="q" type="search" placeholder="Search CVE, product, vendor, keyword..." aria-label="Search findings" autocomplete="off" spellcheck="false" maxlength="200">
+    <div class="chips" role="group" aria-label="Filters">
+      <label class="chip kev"><input type="checkbox" value="exploited"> Exploited</label>
+      <label class="chip trend"><input type="checkbox" value="trending"> Trending</label>
+      <label class="chip ransom"><input type="checkbox" value="ransomware"> Ransomware</label>
+      <label class="chip crit"><input type="checkbox" value="critical"> Critical</label>
+      <select id="sev" aria-label="Minimum severity">
+        <option value="">Any severity</option><option value="critical">Critical</option>
+        <option value="high">High and up</option><option value="medium">Medium and up</option>
+      </select>
+      <select id="sort" aria-label="Sort">
+        <option value="new">Newest first</option><option value="score">Highest score</option>
+      </select>
+      <button type="button" id="reset">Clear</button>
+    </div>
+    <p class="count muted" id="count" aria-live="polite"></p>
+  </div>
   <div class="table-wrap">
   <table>
     <thead><tr>
@@ -201,7 +234,7 @@ def render_html(records: list[dict], generated: str, repo_url: str = "") -> str:
       <th scope="col" class="num">CVSS</th><th scope="col">Signals</th><th scope="col">Sources</th>
       <th scope="col">First seen (UTC)</th>
     </tr></thead>
-    <tbody>
+    <tbody id="rows">
 {rows}
     </tbody>
   </table>
@@ -254,6 +287,19 @@ border:1px solid currentColor;white-space:nowrap}
 details summary{cursor:pointer;color:var(--muted);font-size:13px;margin-top:4px}
 details p{margin:6px 0 0;font-size:13px}
 .empty{text-align:center;color:var(--muted);padding:40px}
+.controls{margin:0 0 14px}
+.controls input[type=search]{width:100%;padding:10px 14px;font:inherit;color:var(--fg);background:var(--panel);
+border:1px solid var(--line);border-radius:10px;outline:none}
+.controls input[type=search]:focus{border-color:var(--link)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.chip{display:inline-flex;gap:6px;align-items:center;padding:4px 12px;border:1px solid var(--line);border-radius:999px;
+font-size:13px;cursor:pointer;user-select:none}
+.chip input{margin:0;accent-color:currentColor}
+.chip:has(input:checked){border-color:currentColor;background:color-mix(in srgb,currentColor 12%,transparent)}
+.chip.kev{color:var(--red)}.chip.trend{color:var(--orange)}.chip.ransom{color:var(--purple)}.chip.crit{color:var(--purple)}
+.chips select,.chips button{font:inherit;font-size:13px;color:var(--fg);background:var(--panel);border:1px solid var(--line);
+border-radius:999px;padding:4px 10px;cursor:pointer}
+.count{font-size:13px;margin:8px 0 0}
 .foot{font-size:13px;margin:16px 0 40px}
 """
 
@@ -266,6 +312,87 @@ def write_site(outdir: str | Path, records: list[dict], generated: datetime | No
     stamp = (generated or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
     (out / "index.html").write_text(render_html(records, stamp, repo_url), encoding="utf-8")
     (out / "style.css").write_text(STYLE, encoding="utf-8")
+    (out / "app.js").write_text(APP_JS, encoding="utf-8")
     public = {"generated": stamp, "findings": records}
     (out / "findings.json").write_text(json.dumps(public, indent=1), encoding="utf-8")
     (out / ".nojekyll").write_text("", encoding="utf-8")
+
+
+# Same-origin script: filters rows that the server already rendered and escaped.
+# It never builds HTML; it only toggles `hidden`, reorders existing rows and sets textContent.
+APP_JS = r"""(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const controls = $("controls"), q = $("q"), sev = $("sev"), sort = $("sort"), count = $("count");
+  const tbody = $("rows");
+  if (!controls || !tbody) return;
+  const rows = Array.from(tbody.querySelectorAll("tr[data-search]"));
+  const order = rows.slice();
+  const boxes = Array.from(controls.querySelectorAll(".chip input"));
+  const rank = { low: 1, moderate: 2, medium: 2, high: 3, critical: 4 };
+  const empty = document.createElement("tr");
+  const td = document.createElement("td");
+  td.colSpan = 7; td.className = "empty"; td.textContent = "No findings match these filters.";
+  empty.appendChild(td);
+
+  function read() {
+    const p = new URLSearchParams(location.hash.slice(1));
+    q.value = (p.get("q") || "").slice(0, 200);
+    const on = (p.get("f") || "").split(",");
+    boxes.forEach((b) => { b.checked = on.includes(b.value); });
+    if (["", "critical", "high", "medium"].includes(p.get("sev") || "")) sev.value = p.get("sev") || "";
+    if (["new", "score"].includes(p.get("sort") || "new")) sort.value = p.get("sort") || "new";
+  }
+
+  function write() {
+    const p = new URLSearchParams();
+    if (q.value.trim()) p.set("q", q.value.trim());
+    const on = boxes.filter((b) => b.checked).map((b) => b.value);
+    if (on.length) p.set("f", on.join(","));
+    if (sev.value) p.set("sev", sev.value);
+    if (sort.value !== "new") p.set("sort", sort.value);
+    const h = p.toString();
+    history.replaceState(null, "", h ? "#" + h : location.pathname + location.search);
+  }
+
+  function apply() {
+    const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const need = boxes.filter((b) => b.checked).map((b) => b.value);
+    const min = rank[sev.value] || 0;
+    let shown = 0;
+    for (const r of rows) {
+      const text = r.dataset.search || "";
+      const flags = (r.dataset.flags || "").split(" ");
+      const ok = terms.every((t) => text.includes(t))
+        && need.every((f) => flags.includes(f))
+        && (!min || (rank[r.dataset.sev] || 0) >= min);
+      r.hidden = !ok;
+      if (ok) shown++;
+    }
+    const list = sort.value === "score"
+      ? rows.slice().sort((a, b) => Number(b.dataset.score) - Number(a.dataset.score))
+      : order;
+    for (const r of list) tbody.appendChild(r);
+    if (!shown && rows.length) tbody.appendChild(empty); else empty.remove();
+    count.textContent = shown === rows.length
+      ? rows.length + " findings"
+      : "Showing " + shown + " of " + rows.length + " findings";
+    write();
+  }
+
+  read();
+  controls.hidden = false;
+  q.addEventListener("input", apply);
+  [sev, sort, ...boxes].forEach((el) => el.addEventListener("change", apply));
+  $("reset").addEventListener("click", () => {
+    q.value = ""; sev.value = ""; sort.value = "new";
+    boxes.forEach((b) => { b.checked = false; });
+    apply(); q.focus();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && document.activeElement !== q) { e.preventDefault(); q.focus(); }
+  });
+  window.addEventListener("hashchange", () => { read(); apply(); });
+  apply();
+})();
+"""
