@@ -15,6 +15,9 @@ from .models import Finding
 log = logging.getLogger(__name__)
 
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
+URL_RE = re.compile(r"https://[^\s;,<>\"']+")
+VERSION_RE = re.compile(r"[\w.+:~-]{1,64}")
+NOT_VENDOR = ("nvd.nist.gov", "cisa.gov", "www.cisa.gov")
 HYPE_RE = re.compile(r"hype(?:\s*score)?\D{0,20}?(\d{1,3}(?:\.\d+)?)", re.I)
 
 CVEMON_RSS = "https://cvemon.intruder.io/rss/cvetrends/latest"
@@ -74,6 +77,17 @@ def _atom_link(el: ET.Element) -> str | None:
 
 
 # ------------------------------------------------------------- CISA KEV ---
+def vendor_advisory(notes) -> str:
+    """First vendor link in a KEV entry's notes (skipping NVD and CISA's own pages)."""
+    if not isinstance(notes, str):
+        return ""
+    for url in URL_RE.findall(notes):
+        host = url[len("https://"):].split("/", 1)[0].lower()
+        if host and not any(host == h or host.endswith("." + h) for h in NOT_VENDOR):
+            return url[:500]
+    return ""
+
+
 def parse_kev(data: dict, since_days: int = 7, now: datetime | None = None) -> list[Finding]:
     now = now or datetime.now(timezone.utc)
     cutoff = (now - timedelta(days=since_days)).date()
@@ -100,6 +114,7 @@ def parse_kev(data: dict, since_days: int = 7, now: datetime | None = None) -> l
                 products={p for p in (v.get("vendorProject"), v.get("product")) if p},
                 published=v.get("dateAdded"),
                 links={"cisa_kev": "https://www.cisa.gov/known-exploited-vulnerabilities-catalog"},
+                advisory=vendor_advisory(v.get("notes")),
             )
         )
     return out
@@ -115,10 +130,19 @@ def parse_ghsa(items: list[dict]) -> list[Finding]:
     for a in items:
         cve = (a.get("cve_id") or "").upper() or None
         pkgs = set()
+        fixed: dict[str, str] = {}
         for vuln in a.get("vulnerabilities") or []:
             pkg = (vuln or {}).get("package") or {}
             if pkg.get("name"):
                 pkgs.add(pkg["name"])
+                patched = vuln.get("first_patched_version")
+                if isinstance(patched, dict):  # older API shape: {"identifier": "1.2.3"}
+                    patched = patched.get("identifier")
+                patched = patched.strip() if isinstance(patched, str) else ""
+                if patched and not VERSION_RE.fullmatch(patched):
+                    continue  # unparseable version: don't claim anything
+                if patched or pkg["name"] not in fixed:
+                    fixed[pkg["name"]] = patched
             if pkg.get("ecosystem"):
                 pkgs.add(f"{pkg['ecosystem']}:{pkg.get('name', '')}")
         cvss = ((a.get("cvss") or {}).get("score")) or None
@@ -136,6 +160,7 @@ def parse_ghsa(items: list[dict]) -> list[Finding]:
                 products=pkgs,
                 published=a.get("published_at"),
                 links={"github": url} if url else {},
+                fixed_in=fixed,
             )
         )
     return out

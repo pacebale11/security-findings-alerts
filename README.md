@@ -21,6 +21,7 @@ about any CVE from Slack with `/cve` and `/trending`.
 
 - **Three free sources, merged:** social-media hype (Intruder cvemon), exploited-in-the-wild (CISA KEV), and package advisories (GitHub).
 - **Scoring** that rewards findings that are both viral and exploited, so the important ones rise to the top.
+- **What to upgrade to:** "Fixed in express 4.19.2" for open-source packages (or "No fix yet"), and a vendor advisory link for products like Fortinet or Ivanti, in Slack, `/cve` and on the page.
 - **No duplicates:** remembers what it already sent.
 - **Optional watchlist** to only hear about the software you use.
 - **Slack alerts** via incoming webhook, plus **`/cve` and `/trending` slash commands** (Socket Mode, no public URL needed).
@@ -44,8 +45,8 @@ flowchart LR
 | Source | What it tells you |
 |---|---|
 | [Intruder cvemon](https://cvemon.intruder.io/) RSS | CVEs trending on social media (hype score) |
-| [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | CVEs confirmed exploited in the wild, ransomware use |
-| [GitHub Security Advisories](https://github.com/advisories) | New critical/high advisories with affected packages |
+| [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | CVEs confirmed exploited in the wild, ransomware use, vendor advisory link |
+| [GitHub Security Advisories](https://github.com/advisories) | New critical/high advisories with affected packages and the version that fixes each |
 | [NVD](https://nvd.nist.gov/) (`/cve` only) | Description and CVSS for any CVE |
 
 You can add any extra RSS feed (for example breach news) in the config.

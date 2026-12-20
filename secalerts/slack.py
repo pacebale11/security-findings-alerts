@@ -38,11 +38,28 @@ def format_blocks(findings: list[Finding]) -> list[dict]:
             text += f"\n{_esc(f.summary)[:280]}"
         if f.products:
             text += f"\n_Affects:_ {_esc(', '.join(sorted(f.products))[:150])}"
+        fix = fix_text(f)
+        if fix:
+            text += f"\n{fix}"
         if links:
             text += f"\n{links}"
         blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": text}})
         blocks.append({"type": "divider"})
     return blocks[:50]  # Slack limit
+
+
+def fix_text(f: Finding) -> str:
+    """':white_check_mark: Fixed in: express 4.19.2' or a vendor advisory link."""
+    fixed = [f"{p} {v}" for p, v in sorted(f.fixed_in.items()) if v][:4]
+    unfixed = [p for p, v in sorted(f.fixed_in.items()) if not v][:3]
+    parts = []
+    if fixed:
+        parts.append(":white_check_mark: *Fixed in:* " + _esc(", ".join(fixed))[:200])
+    if unfixed:
+        parts.append(":hourglass: *No fix yet:* " + _esc(", ".join(unfixed))[:150])
+    if not parts and _url(f.advisory):
+        parts.append(f":link: <{_url(f.advisory)}|Vendor advisory> (fix and workarounds)")
+    return "\n".join(parts)
 
 
 def _url(u: str) -> str:

@@ -23,11 +23,17 @@ class Finding:
     links: dict[str, str] = field(default_factory=dict)  # source name -> url
     score: float = 0.0
     watch_hits: list[str] = field(default_factory=list)  # your dependencies it mentions
+    fixed_in: dict[str, str] = field(default_factory=dict)  # package -> first patched version ("" = no fix yet)
+    advisory: str = ""  # vendor advisory URL (from CISA KEV notes) when there is no package fix
 
     def merge(self, other: "Finding") -> None:
         self.sources |= other.sources
         self.products |= other.products
         self.links.update(other.links)
+        for pkg, ver in other.fixed_in.items():
+            if ver or pkg not in self.fixed_in:
+                self.fixed_in[pkg] = ver
+        self.advisory = self.advisory or other.advisory
         self.in_kev = self.in_kev or other.in_kev
         self.ransomware = self.ransomware or other.ransomware
         if other.hype is not None:
