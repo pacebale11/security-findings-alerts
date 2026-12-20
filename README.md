@@ -55,6 +55,7 @@ secalerts/
   engine.py     merge, score, filter
   slack.py      Slack message formatting and sending
   state.py      remembers sent alerts
+  deps.py       watchlist from go.mod / package.json / requirements.txt
   site.py       static web page of recent findings
   commands.py   /cve and /trending logic
   bot.py        Slack bot (slack_bolt, Socket Mode)
@@ -161,6 +162,23 @@ watchlist = ["django", "nginx", "openssl", "express"]
 
 Matching is a case-insensitive substring match against the title, description, vendor, product and package names.
 
+### Watch your own dependencies
+
+Point it at your dependency files and every finding that touches one of your packages gets a
+:dart: **your stack** highlight in Slack and +25 score. With `mode = "all"` you still get everything
+else; with `mode = "watchlist"` you only get these.
+
+```toml
+[filter]
+watch_files = ["watch/go.mod", "watch/package.json", "watch/requirements.txt"]
+```
+
+- Supported: `go.mod`, `package.json` (all dependency sections) and `requirements*.txt`.
+- Paths are relative to the repo (commit copies of your files, for example under `watch/`), or `https://` URLs such as a raw GitHub link to a public repo.
+- Matching is exact on advisory package names (`go:github.com/gin-gonic/gin`, `npm:express`), plus a whole-word match of the short name in titles and product names. Short or generic names (`gin`, `uuid`, `core`) only match exactly, to avoid false alarms.
+- With Docker, mount the files too, for example `-v $PWD/watch:/app/watch:ro`.
+- Your dependency list is used only for matching. It is not shown on the public web page.
+
 ## How scoring works
 
 | Signal | Points |
@@ -172,6 +190,7 @@ Matching is a case-insensitive substring match against the title, description, v
 | Severity critical / high / medium | +25 / +15 / +5 |
 | CVSS ≥ 9 / ≥ 7 | +15 / +5 |
 | Seen in more than one source | +5 per extra source |
+| Touches one of your dependencies | +25 |
 
 Findings below `min_score` (default 30, so anything confirmed exploited gets through) are skipped. Tune in `[weights]`.
 
@@ -183,7 +202,6 @@ python -m unittest discover -s tests -v
 
 ## Roadmap
 
-- Read a `requirements.txt` / `package.json` to build the watchlist automatically
 - Optional AI summary of each finding
 
 ## Security

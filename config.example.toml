@@ -19,6 +19,10 @@ github_min_severity = "high"  # critical | high | medium
 [filter]
 mode = "all"                  # "all" = every viral finding; "watchlist" = only matching software
 watchlist = []                # e.g. ["django", "nginx", "openssl", "npm:express"]
+# Dependency files to watch: findings that touch these packages get a :dart: highlight
+# in Slack and +25 score. Local paths (commit them, e.g. watch/go.mod) or https URLs.
+# Supports go.mod, package.json and requirements*.txt.
+watch_files = []              # e.g. ["watch/go.mod", "watch/package.json", "watch/requirements.txt"]
 min_score = 30                # 0-100; raise to get fewer, louder alerts
 max_per_run = 15
 
@@ -28,3 +32,4 @@ max_per_run = 15
 # kev = 30
 # ransomware = 10
 # multi_source = 5
+# watchlist = 25              # bonus when a finding touches your dependencies

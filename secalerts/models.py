@@ -22,6 +22,7 @@ class Finding:
     published: str | None = None
     links: dict[str, str] = field(default_factory=dict)  # source name -> url
     score: float = 0.0
+    watch_hits: list[str] = field(default_factory=list)  # your dependencies it mentions
 
     def merge(self, other: "Finding") -> None:
         self.sources |= other.sources
