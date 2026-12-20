@@ -27,9 +27,11 @@ def format_blocks(findings: list[Finding]) -> list[dict]:
         {"type": "header", "text": {"type": "plain_text", "text": f"Security findings: {len(findings)} new"}}
     ]
     for f in findings:
+        url = _url(f.url)
         title = f.title if f.cve is None or f.cve in f.title else f"{f.cve}: {f.title}"
-        links = " | ".join(f"<{u}|{SOURCE_LABEL.get(s, s)}>" for s, u in sorted(f.links.items()))
-        text = f"*<{f.url}|{_esc(title)[:200]}>*  (score {f.score:.0f})\n{_badges(f)}"
+        links = " | ".join(f"<{_url(u)}|{SOURCE_LABEL.get(s, s)}>" for s, u in sorted(f.links.items()) if _url(u))
+        head = f"<{url}|{_esc(title)[:200]}>" if url else _esc(title)[:200]
+        text = f"*{head}*  (score {f.score:.0f})\n{_badges(f)}"
         if f.summary:
             text += f"\n{_esc(f.summary)[:280]}"
         if f.products:
@@ -39,6 +41,14 @@ def format_blocks(findings: list[Finding]) -> list[dict]:
         blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": text}})
         blocks.append({"type": "divider"})
     return blocks[:50]  # Slack limit
+
+
+def _url(u: str) -> str:
+    """Only http(s) links, and nothing that can break out of Slack's <url|text> syntax."""
+    u = (u or "").strip()
+    if not u.lower().startswith(("https://", "http://")):
+        return ""
+    return u.replace("<", "%3C").replace(">", "%3E").replace("|", "%7C").replace(" ", "%20")
 
 
 def _esc(s: str) -> str:
