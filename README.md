@@ -70,7 +70,7 @@ Matching is a case-insensitive substring match against the title, description, v
 | CVSS ≥ 9 / ≥ 7 | +15 / +5 |
 | Seen in more than one source | +5 per extra source |
 
-Findings below `min_score` (default 40) are skipped. Tune in `[weights]`.
+Findings below `min_score` (default 30, so anything confirmed exploited gets through) are skipped. Tune in `[weights]`.
 
 ## Tests
 

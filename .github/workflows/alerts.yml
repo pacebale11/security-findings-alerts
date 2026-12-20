@@ -34,7 +34,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python -m secalerts
       - name: Save sent-alert history
-        if: always()
+        if: always() && hashFiles('state/**') != ''
         uses: actions/cache/save@v4
         with:
           path: state

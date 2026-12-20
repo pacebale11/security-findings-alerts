@@ -43,7 +43,7 @@ def matches_watchlist(f: Finding, watchlist: list[str]) -> bool:
 
 def select(findings: list[Finding], cfg: dict) -> list[Finding]:
     fcfg = cfg.get("filter", {})
-    min_score = fcfg.get("min_score", 40)
+    min_score = fcfg.get("min_score", 30)
     watchlist = fcfg.get("watchlist", [])
     mode = fcfg.get("mode", "all")  # "all" or "watchlist"
     out = []
