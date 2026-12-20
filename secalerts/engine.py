@@ -18,10 +18,12 @@ def merge(findings: list[Finding]) -> list[Finding]:
 
 def score(f: Finding, weights: dict | None = None) -> float:
     """0-100ish. Viral talk + proof of exploitation + severity."""
-    w = {"hype": 0.5, "kev": 30, "ransomware": 10, "multi_source": 5, **(weights or {})}
+    w = {"hype": 0.5, "trending": 20, "kev": 30, "ransomware": 10, "multi_source": 5, **(weights or {})}
     s = 0.0
     if f.hype is not None:
         s += f.hype * w["hype"]
+    if "cvemon" in f.sources:
+        s += w["trending"]  # on cvemon's trending list at all
     if f.in_kev:
         s += w["kev"]
     if f.ransomware:
