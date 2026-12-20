@@ -1,0 +1,28 @@
+# Slack → https://api.slack.com/apps → Create New App → From an app manifest → paste this.
+display_information:
+  name: Security Findings
+  description: Viral and exploited security findings, on demand
+features:
+  bot_user:
+    display_name: Security Findings
+    always_online: true
+  slash_commands:
+    - command: /cve
+      description: Everything known about one CVE
+      usage_hint: CVE-2025-29927
+      should_escape: false
+    - command: /trending
+      description: Top security findings right now
+      usage_hint: "[number, default 10]"
+      should_escape: false
+oauth_config:
+  scopes:
+    bot:
+      - commands
+      - incoming-webhook
+settings:
+  interactivity:
+    is_enabled: false
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false
