@@ -1,0 +1,41 @@
+name: security alerts
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # every 30 minutes
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-alerts
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Restore sent-alert history
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: secalerts-state-${{ github.run_id }}
+          restore-keys: secalerts-state-
+      - name: Use config.toml if present, else defaults
+        run: '[ -f config.toml ] || cp config.example.toml config.toml'
+      - name: Run
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m secalerts
+      - name: Save sent-alert history
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: secalerts-state-${{ github.run_id }}

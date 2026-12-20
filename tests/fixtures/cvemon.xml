@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<rss version="2.0"><channel><title>cvemon</title>
+<item><title>CVE-2026-1111 - Example Gateway RCE</title><link>https://cvemon.intruder.io/cve/CVE-2026-1111</link>
+<description>&lt;p&gt;Hype Score: 92&lt;/p&gt; Remote code execution in Example Gateway</description><pubDate>Sun, 13 Dec 2026 10:00:00 GMT</pubDate></item>
+<item><title>CVE-2026-2222 - Small lib bug</title><link>https://cvemon.intruder.io/cve/CVE-2026-2222</link>
+<description>Hype Score: 10. minor</description></item>
+</channel></rss>

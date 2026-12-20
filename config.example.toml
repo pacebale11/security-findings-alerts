@@ -1,0 +1,29 @@
+# Copy to config.toml and edit. Every key is optional.
+
+# Where already-sent findings are remembered (prevents duplicate alerts).
+state_file = "state/seen.json"
+
+[slack]
+# Prefer the SLACK_WEBHOOK_URL environment variable / secret instead of putting it here.
+# webhook_url = "https://hooks.slack.com/services/XXX/YYY/ZZZ"
+
+[sources]
+cvemon = true                 # trending on social media (Intruder cvemon RSS)
+cisa_kev = true               # confirmed exploited in the wild
+kev_days = 7                  # look back this many days for new KEV entries
+github = true                 # GitHub reviewed security advisories
+github_days = 2
+github_min_severity = "high"  # critical | high | medium
+# extra_rss = ["https://www.bleepingcomputer.com/feed/"]
+
+[filter]
+mode = "all"                  # "all" = every viral finding; "watchlist" = only matching software
+watchlist = []                # e.g. ["django", "nginx", "openssl", "npm:express"]
+min_score = 40                # 0-100; raise to get fewer, louder alerts
+max_per_run = 15
+
+# [weights]                   # tune scoring
+# hype = 0.5                  # cvemon hype score (0-100) multiplier
+# kev = 30
+# ransomware = 10
+# multi_source = 5
