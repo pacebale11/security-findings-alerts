@@ -65,7 +65,19 @@ def to_record(f: Finding, now: str) -> dict:
         "first_seen": now,
         "last_seen": now,
         "exploited_at": None,
+        "fixed_in": _clean_fixes(f.fixed_in),
+        "advisory": safe_url(f.advisory),
     }
+
+
+def _clean_fixes(d) -> dict[str, str]:
+    if not isinstance(d, dict):
+        return {}
+    out = {}
+    for k, v in list(d.items())[:10]:
+        if isinstance(k, str) and k and isinstance(v, str):
+            out[k[:120]] = v[:64]
+    return out
 
 
 def _str(v, n: int) -> str:
@@ -110,6 +122,8 @@ def clean_record(r) -> dict | None:
         "first_seen": first,
         "last_seen": last,
         "exploited_at": stamp("exploited_at"),
+        "fixed_in": _clean_fixes(r.get("fixed_in")),
+        "advisory": safe_url(_str(r.get("advisory"), 500)),
     }
 
 
@@ -154,6 +168,12 @@ def update_history(path: str | Path, findings: list[Finding], now: datetime | No
             if (rec["title"] in ("", f.key)) and old.get("title"):
                 rec["title"] = old["title"]
             rec["links"] = {**old.get("links", {}), **rec["links"]}
+            fixes = dict(old.get("fixed_in") or {})
+            for pkg, ver in rec["fixed_in"].items():
+                if ver or pkg not in fixes:
+                    fixes[pkg] = ver
+            rec["fixed_in"] = dict(list(fixes.items())[:10])
+            rec["advisory"] = rec["advisory"] or old.get("advisory", "")
             rec["sources"] = sorted(set(old.get("sources", [])) | set(rec["sources"]))
             rec["score"] = max(rec["score"], old.get("score", 0))
             rec["ransomware"] = rec["ransomware"] or old.get("ransomware", False)
@@ -247,6 +267,16 @@ def _row(r: dict, generated: str = "") -> str:
         title = title[len(cve):].lstrip(" :-–") or title
     summary = r.get("summary", "")
     products = ", ".join(r.get("products", []))
+    fixes = r.get("fixed_in") or {}
+    fixed = [f"{p} {v}" for p, v in sorted(fixes.items()) if v][:4]
+    unfixed = [p for p, v in sorted(fixes.items()) if not v][:3]
+    fix_html = ""
+    if fixed:
+        fix_html += f'<div class="fix ok">Fixed in {_e(", ".join(fixed))}</div>'
+    if unfixed:
+        fix_html += f'<div class="fix none">No fix yet: {_e(", ".join(unfixed))}</div>'
+    if not fix_html and safe_url(r.get("advisory")):
+        fix_html = f'<div class="fix">{_a(r["advisory"], "Vendor advisory")} <span class="muted">(fix and workarounds)</span></div>'
     detail = ""
     if summary or products:
         detail = '<details><summary>Details</summary>'
@@ -257,7 +287,13 @@ def _row(r: dict, generated: str = "") -> str:
         detail += "</details>"
     seen = r.get("first_seen", "")
     # Plain-text search index and filter flags for app.js (attribute-escaped).
-    search = " ".join([ident, r.get("title", ""), summary, products, *r.get("sources", [])]).lower()
+    search = " ".join([ident, r.get("title", ""), summary, products, *r.get("sources", []), *fixed]).lower()
+    if fixed:
+        flags_fix = ["fixed"]
+    elif fix_html:
+        flags_fix = ["advisory"]
+    else:
+        flags_fix = []
     flags = [k for k in ("exploited", "ransomware") if r.get(k)]
     if r.get("trending") and active:
         flags.append("trending")
@@ -265,6 +301,7 @@ def _row(r: dict, generated: str = "") -> str:
         flags.append("critical")
     if active:
         flags.append("active")
+    flags += flags_fix
     last = r.get("last_seen", "")
     seen_cell = f'<time datetime="{_e(seen)}">{_e(seen[:16].replace("T", " "))}</time>'
     if not active and _day(last):
@@ -274,7 +311,7 @@ def _row(r: dict, generated: str = "") -> str:
         f'<tr{"" if active else " class=past"} data-search="{_e(search[:2000])}" data-flags="{_e(" ".join(flags))}" '
         f'data-sev="{_e(sev_attr)}" data-score="{r.get("score", 0):.0f}">'
         f'<td class="id">{_a(main_url, ident, "cve")}</td>'
-        f'<td class="title"><div>{_e(title)}</div>{detail}</td>'
+        f'<td class="title"><div>{_e(title)}</div>{fix_html}{detail}</td>'
         f'<td class="num"><span class="score {_score_class(r.get("score", 0))}">{r.get("score", 0):.0f}</span></td>'
         f'<td class="num">{_e(cvss_txt)}</td>'
         f'<td class="badges">{"".join(badges) or "<span class=muted>–</span>"}</td>'
@@ -337,6 +374,7 @@ def render_html(records: list[dict], generated: str, repo_url: str = "") -> str:
       <label class="chip trend"><input type="checkbox" value="trending"> Trending</label>
       <label class="chip ransom"><input type="checkbox" value="ransomware"> Ransomware</label>
       <label class="chip crit"><input type="checkbox" value="critical"> Critical</label>
+      <label class="chip fixok"><input type="checkbox" value="fixed"> Has fix</label>
       <select id="sev" aria-label="Minimum severity">
         <option value="">Any severity</option><option value="critical">Critical</option>
         <option value="high">High and up</option><option value="medium">Medium and up</option>
@@ -424,6 +462,8 @@ border-radius:999px;padding:4px 10px;cursor:pointer}
 .badge.past{color:var(--muted)}
 tr.past td.title>div{color:var(--muted)}
 td.seen .last{font-size:12px;color:var(--muted)}
+.fix{font-size:13px;margin-top:3px}.fix.ok{color:var(--green)}.fix.none{color:var(--yellow)}
+.chip.fixok{color:var(--green)}
 .foot{font-size:13px;margin:16px 0 40px}
 """
 
