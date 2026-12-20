@@ -1,10 +1,10 @@
 # Slack → https://api.slack.com/apps → Create New App → From an app manifest → paste this.
 display_information:
-  name: Security Findings
+  name: Security Findings Alerts
   description: Viral and exploited security findings, on demand
 features:
   bot_user:
-    display_name: Security Findings
+    display_name: secalerts
     always_online: true
   slash_commands:
     - command: /cve
@@ -19,6 +19,7 @@ oauth_config:
   scopes:
     bot:
       - commands
+      - chat:write
       - incoming-webhook
 settings:
   interactivity:
