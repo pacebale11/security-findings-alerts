@@ -4,8 +4,13 @@
 [![security alerts](https://github.com/pacebale11/security-findings-alerts/actions/workflows/alerts.yml/badge.svg)](https://github.com/pacebale11/security-findings-alerts/actions/workflows/alerts.yml)
 ![python](https://img.shields.io/badge/python-3.11%2B-blue)
 [![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![live page](https://img.shields.io/badge/live-findings%20page-orange)](https://pacebale11.github.io/security-findings-alerts/)
 
 **Get the security vulnerabilities people are actually talking about, in Slack, before your coworkers ask.**
+
+**Live:** [pacebale11.github.io/security-findings-alerts](https://pacebale11.github.io/security-findings-alerts/), the
+same findings this project sends to Slack, refreshed every 30 minutes by GitHub Actions
+([JSON](https://pacebale11.github.io/security-findings-alerts/findings.json)).
 
 New CVEs are published by the hundreds every day. Most don't matter to you. This tool watches what is
 *trending* in the security community, what is *confirmed exploited*, and what is *critical* in open-source
