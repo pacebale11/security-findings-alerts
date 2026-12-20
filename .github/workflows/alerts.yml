@@ -34,6 +34,8 @@ jobs:
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # If the cached archive is ever lost, rebuild it from the published findings.json.
+          SECALERTS_SITE_URL: ${{ vars.PUBLISH_SITE == 'true' && (vars.SITE_URL || format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name)) || '' }}
         run: python -m secalerts --site _site
       # Public web page (GitHub Pages). Opt in by setting the repository
       # variable PUBLISH_SITE to "true". Only finding data is in _site/.

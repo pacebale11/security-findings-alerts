@@ -16,6 +16,9 @@ github_days = 2
 github_min_severity = "high"  # critical | high | medium
 # extra_rss = ["https://www.bleepingcomputer.com/feed/"]
 
+[site]
+keep_days = 90                # public page archive: drop findings no source has listed for this long
+
 [filter]
 mode = "all"                  # "all" = every viral finding; "watchlist" = only matching software
 watchlist = []                # e.g. ["django", "nginx", "openssl", "npm:express"]

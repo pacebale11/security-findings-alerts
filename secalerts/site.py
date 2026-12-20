@@ -19,8 +19,10 @@ from .models import Finding
 
 CVE_FULL = re.compile(r"CVE-\d{4}-\d{4,}")
 SOURCE_LABEL = {"cvemon": "Trending", "cisa_kev": "CISA KEV", "github": "GitHub", "rss": "RSS"}
-KEEP_DAYS = 30
-MAX_ROWS = 300
+KEEP_DAYS = 90
+MAX_ROWS = 1500
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
+STAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
 # Only our own stylesheet and our own search script (app.js); no inline code, nothing external.
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -62,27 +64,105 @@ def to_record(f: Finding, now: str) -> dict:
         "links": {s: safe_url(u) for s, u in sorted(f.links.items()) if safe_url(u)},
         "first_seen": now,
         "last_seen": now,
+        "exploited_at": None,
     }
 
 
-def update_history(path: str | Path, findings: list[Finding], now: datetime | None = None) -> list[dict]:
-    """Merge this run's findings into the history file and return records, newest first."""
+def _str(v, n: int) -> str:
+    return v[:n] if isinstance(v, str) else ""
+
+
+def _num(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def clean_record(r) -> dict | None:
+    """Re-validate a stored record (history file or a previously published findings.json).
+
+    Anything that is not the expected type is dropped, links are re-checked, so an
+    edited or corrupted archive can't smuggle markup or bad links into the page."""
+    if not isinstance(r, dict) or not _str(r.get("key"), 200):
+        return None
+    stamp = lambda k: r.get(k) if isinstance(r.get(k), str) and STAMP_RE.fullmatch(r.get(k)) else None
+    first, last = stamp("first_seen"), stamp("last_seen")
+    if not first or not last:
+        return None
+    cve = r.get("cve") if isinstance(r.get("cve"), str) and CVE_FULL.fullmatch(r.get("cve")) else None
+    sev = r.get("severity") if r.get("severity") in SEVERITIES else None
+    links = r.get("links") if isinstance(r.get("links"), dict) else {}
+    return {
+        "key": _str(r["key"], 200),
+        "cve": cve,
+        "title": _str(r.get("title"), 300),
+        "url": safe_url(_str(r.get("url"), 2000)),
+        "summary": _str(r.get("summary"), 600),
+        "score": _num(r.get("score")) or 0.0,
+        "exploited": r.get("exploited") is True,
+        "ransomware": r.get("ransomware") is True,
+        "trending": r.get("trending") is True,
+        "hype": _num(r.get("hype")),
+        "severity": sev,
+        "cvss": _num(r.get("cvss")),
+        "products": [_str(p, 200) for p in (r.get("products") or [])[:10] if isinstance(p, str)],
+        "sources": [_str(p, 40) for p in (r.get("sources") or [])[:10] if isinstance(p, str)],
+        "links": {_str(k, 40): safe_url(_str(u, 2000)) for k, u in list(links.items())[:10]
+                  if isinstance(k, str) and safe_url(_str(u, 2000))},
+        "first_seen": first,
+        "last_seen": last,
+        "exploited_at": stamp("exploited_at"),
+    }
+
+
+def load_records(data) -> list[dict]:
+    """Accept a history list or a published findings.json ({"findings": [...]})."""
+    if isinstance(data, dict):
+        data = data.get("findings")
+    if not isinstance(data, list):
+        return []
+    return [c for c in (clean_record(r) for r in data[: MAX_ROWS * 2]) if c]
+
+
+def update_history(path: str | Path, findings: list[Finding], now: datetime | None = None,
+                   seed: list[dict] | None = None, keep_days: int = KEEP_DAYS) -> list[dict]:
+    """Merge this run's findings into the archive and return records, newest first.
+
+    - first_seen never changes; last_seen is the last run that still listed it.
+    - exploited / ransomware are sticky: once CISA lists a CVE it stays marked, and
+      exploited_at records when that happened if it was after the finding first appeared.
+    - records not listed for keep_days are dropped.
+    - seed (e.g. the live site's findings.json) fills in when the local archive is missing.
+    """
     path = Path(path)
     now = now or datetime.now(timezone.utc)
-    stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = now.strftime(STAMP)
     hist: dict[str, dict] = {}
     if path.exists():
         try:
-            hist = {r["key"]: r for r in json.loads(path.read_text()) if isinstance(r, dict) and "key" in r}
-        except (json.JSONDecodeError, TypeError):
+            hist = {r["key"]: r for r in load_records(json.loads(path.read_text()))}
+        except (json.JSONDecodeError, OSError):
             hist = {}
+    if not hist and seed:
+        hist = {r["key"]: r for r in seed}
     for f in findings:
         rec = to_record(f, stamp)
-        if f.key in hist:
-            rec["first_seen"] = hist[f.key].get("first_seen", stamp)
-            rec["score"] = max(rec["score"], hist[f.key].get("score", 0))
+        old = hist.get(f.key)
+        if old:
+            rec["first_seen"] = old["first_seen"]
+            for k in ("cve", "url", "summary", "severity", "cvss", "hype", "products"):
+                if not rec.get(k) and old.get(k):
+                    rec[k] = old[k]  # keep details an earlier source gave
+            if (rec["title"] in ("", f.key)) and old.get("title"):
+                rec["title"] = old["title"]
+            rec["links"] = {**old.get("links", {}), **rec["links"]}
+            rec["sources"] = sorted(set(old.get("sources", [])) | set(rec["sources"]))
+            rec["score"] = max(rec["score"], old.get("score", 0))
+            rec["ransomware"] = rec["ransomware"] or old.get("ransomware", False)
+            rec["exploited_at"] = old.get("exploited_at")
+            if rec["exploited"] and not old.get("exploited") and not rec["exploited_at"]:
+                rec["exploited_at"] = stamp  # newly confirmed exploited since we first saw it
+            rec["exploited"] = rec["exploited"] or old.get("exploited", False)
         hist[f.key] = rec
-    cutoff = (now - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cutoff = (now - timedelta(days=keep_days)).strftime(STAMP)
     records = [r for r in hist.values() if r.get("last_seen", "") >= cutoff]
     records.sort(key=lambda r: (r.get("first_seen", ""), r.get("score", 0)), reverse=True)
     records = records[:MAX_ROWS]
@@ -113,19 +193,46 @@ def _score_class(score: float) -> str:
     return "hot" if score >= 60 else "warm" if score >= 35 else "mild"
 
 
-def _row(r: dict) -> str:
+ACTIVE_HOURS = 24
+
+
+def _is_active(r: dict, generated: str) -> bool:
+    """Still listed by a source within the last day (vs. only in the archive)."""
+    try:
+        gen = datetime.strptime(generated, STAMP)
+        last = datetime.strptime(r.get("last_seen", ""), STAMP)
+    except ValueError:
+        return False
+    return gen - last <= timedelta(hours=ACTIVE_HOURS)
+
+
+def _day(stamp: str) -> str:
+    try:
+        return datetime.strptime(stamp, STAMP).strftime("%b %d").replace(" 0", " ")
+    except (TypeError, ValueError):
+        return ""
+
+
+def _row(r: dict, generated: str = "") -> str:
+    active = _is_active(r, generated)
     cve = r.get("cve")
     main_url = safe_url(r.get("url")) or (f"https://nvd.nist.gov/vuln/detail/{cve}" if cve else "")
     ident = cve or r.get("key", "")
     badges = []
     if r.get("exploited"):
-        badges.append('<span class="badge kev" title="Listed in CISA Known Exploited Vulnerabilities">Exploited</span>')
+        since = _day(r.get("exploited_at") or "")
+        label = f"Exploited since {since}" if since else "Exploited"
+        tip = ("Added to CISA Known Exploited Vulnerabilities after it first appeared here" if since
+               else "Listed in CISA Known Exploited Vulnerabilities")
+        badges.append(f'<span class="badge kev" title="{_e(tip)}">{_e(label)}</span>')
     if r.get("ransomware"):
         badges.append('<span class="badge ransom" title="Known use in ransomware campaigns">Ransomware</span>')
-    if r.get("trending"):
+    if r.get("trending") and active:
         hype = r.get("hype")
         label = f"Trending {hype:.0f}" if isinstance(hype, (int, float)) else "Trending"
         badges.append(f'<span class="badge trend" title="Trending on social media (cvemon hype score)">{_e(label)}</span>')
+    elif r.get("trending"):
+        badges.append('<span class="badge past" title="Was trending on social media, no longer on the list">Was trending</span>')
     sev = r.get("severity")
     if sev in SEVERITIES:
         badges.append(f'<span class="badge sev-{_e(sev)}">{_e(sev.capitalize())}</span>')
@@ -151,12 +258,20 @@ def _row(r: dict) -> str:
     seen = r.get("first_seen", "")
     # Plain-text search index and filter flags for app.js (attribute-escaped).
     search = " ".join([ident, r.get("title", ""), summary, products, *r.get("sources", [])]).lower()
-    flags = [k for k in ("exploited", "trending", "ransomware") if r.get(k)]
+    flags = [k for k in ("exploited", "ransomware") if r.get(k)]
+    if r.get("trending") and active:
+        flags.append("trending")
     if _is_critical(r):
         flags.append("critical")
+    if active:
+        flags.append("active")
+    last = r.get("last_seen", "")
+    seen_cell = f'<time datetime="{_e(seen)}">{_e(seen[:16].replace("T", " "))}</time>'
+    if not active and _day(last):
+        seen_cell += f'<div class="last">last listed {_e(_day(last))}</div>'
     sev_attr = sev if sev in SEVERITIES else ""
     return (
-        f'<tr data-search="{_e(search[:2000])}" data-flags="{_e(" ".join(flags))}" '
+        f'<tr{"" if active else " class=past"} data-search="{_e(search[:2000])}" data-flags="{_e(" ".join(flags))}" '
         f'data-sev="{_e(sev_attr)}" data-score="{r.get("score", 0):.0f}">'
         f'<td class="id">{_a(main_url, ident, "cve")}</td>'
         f'<td class="title"><div>{_e(title)}</div>{detail}</td>'
@@ -164,17 +279,18 @@ def _row(r: dict) -> str:
         f'<td class="num">{_e(cvss_txt)}</td>'
         f'<td class="badges">{"".join(badges) or "<span class=muted>–</span>"}</td>'
         f'<td class="links">{" · ".join(links)}</td>'
-        f'<td class="seen"><time datetime="{_e(seen)}">{_e(seen[:16].replace("T", " "))}</time></td>'
+        f'<td class="seen">{seen_cell}</td>'
         "</tr>"
     )
 
 
 def render_html(records: list[dict], generated: str, repo_url: str = "") -> str:
     total = len(records)
+    active = sum(1 for r in records if _is_active(r, generated))
     exploited = sum(1 for r in records if r.get("exploited"))
-    trending = sum(1 for r in records if r.get("trending"))
+    trending = sum(1 for r in records if r.get("trending") and _is_active(r, generated))
     critical = sum(1 for r in records if _is_critical(r))
-    rows = "\n".join(_row(r) for r in records) or (
+    rows = "\n".join(_row(r, generated) for r in records) or (
         '<tr><td colspan="7" class="empty">No findings yet. The next run will fill this in.</td></tr>')
     repo_link = _a(repo_url, "Source on GitHub") if safe_url(repo_url) else ""
     return f"""<!DOCTYPE html>
@@ -197,21 +313,26 @@ def render_html(records: list[dict], generated: str, repo_url: str = "") -> str:
     <a href="https://cvemon.intruder.io/" rel="noopener noreferrer" target="_blank">cvemon</a>,
     <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" rel="noopener noreferrer" target="_blank">CISA KEV</a> and
     <a href="https://github.com/advisories" rel="noopener noreferrer" target="_blank">GitHub advisories</a>,
-    scored and refreshed every 30 minutes. The last {KEEP_DAYS} days are shown.</p>
+    scored and refreshed every 30 minutes. Findings stay in the archive for {KEEP_DAYS} days after a source
+    last listed them.</p>
     <p class="meta">Updated <time datetime="{_e(generated)}">{_e(generated[:16].replace("T", " "))} UTC</time>
     {"· " + repo_link if repo_link else ""} · <a href="findings.json">JSON</a></p>
   </div>
 </header>
 <main class="wrap">
   <section class="stats" aria-label="Summary">
-    <div class="stat"><span class="n">{total}</span><span class="l">findings</span></div>
+    <div class="stat"><span class="n">{active}</span><span class="l">active now</span></div>
+    <div class="stat"><span class="n">{total}</span><span class="l">past {KEEP_DAYS} days</span></div>
     <div class="stat kev"><span class="n">{exploited}</span><span class="l">exploited in the wild</span></div>
-    <div class="stat trend"><span class="n">{trending}</span><span class="l">trending</span></div>
+    <div class="stat trend"><span class="n">{trending}</span><span class="l">trending now</span></div>
     <div class="stat crit"><span class="n">{critical}</span><span class="l">critical</span></div>
   </section>
   <div class="controls" id="controls" hidden>
     <input id="q" type="search" placeholder="Search CVE, product, vendor, keyword..." aria-label="Search findings" autocomplete="off" spellcheck="false" maxlength="200">
     <div class="chips" role="group" aria-label="Filters">
+      <select id="view" aria-label="Time range">
+        <option value="active">Active now</option><option value="all">Past {KEEP_DAYS} days</option>
+      </select>
       <label class="chip kev"><input type="checkbox" value="exploited"> Exploited</label>
       <label class="chip trend"><input type="checkbox" value="trending"> Trending</label>
       <label class="chip ransom"><input type="checkbox" value="ransomware"> Ransomware</label>
@@ -300,6 +421,9 @@ font-size:13px;cursor:pointer;user-select:none}
 .chips select,.chips button{font:inherit;font-size:13px;color:var(--fg);background:var(--panel);border:1px solid var(--line);
 border-radius:999px;padding:4px 10px;cursor:pointer}
 .count{font-size:13px;margin:8px 0 0}
+.badge.past{color:var(--muted)}
+tr.past td.title>div{color:var(--muted)}
+td.seen .last{font-size:12px;color:var(--muted)}
 .foot{font-size:13px;margin:16px 0 40px}
 """
 
@@ -323,7 +447,8 @@ def write_site(outdir: str | Path, records: list[dict], generated: datetime | No
 APP_JS = r"""(() => {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const controls = $("controls"), q = $("q"), sev = $("sev"), sort = $("sort"), count = $("count");
+  const controls = $("controls"), q = $("q"), sev = $("sev"), sort = $("sort"), view = $("view"),
+    count = $("count");
   const tbody = $("rows");
   if (!controls || !tbody) return;
   const rows = Array.from(tbody.querySelectorAll("tr[data-search]"));
@@ -332,7 +457,8 @@ APP_JS = r"""(() => {
   const rank = { low: 1, moderate: 2, medium: 2, high: 3, critical: 4 };
   const empty = document.createElement("tr");
   const td = document.createElement("td");
-  td.colSpan = 7; td.className = "empty"; td.textContent = "No findings match these filters.";
+  td.colSpan = 7; td.className = "empty";
+  td.textContent = "No findings match these filters. Choose \u201cPast 90 days\u201d to search the archive.";
   empty.appendChild(td);
 
   function read() {
@@ -342,6 +468,7 @@ APP_JS = r"""(() => {
     boxes.forEach((b) => { b.checked = on.includes(b.value); });
     if (["", "critical", "high", "medium"].includes(p.get("sev") || "")) sev.value = p.get("sev") || "";
     if (["new", "score"].includes(p.get("sort") || "new")) sort.value = p.get("sort") || "new";
+    view.value = p.get("view") === "all" ? "all" : "active";
   }
 
   function write() {
@@ -351,6 +478,7 @@ APP_JS = r"""(() => {
     if (on.length) p.set("f", on.join(","));
     if (sev.value) p.set("sev", sev.value);
     if (sort.value !== "new") p.set("sort", sort.value);
+    if (view.value === "all") p.set("view", "all");
     const h = p.toString();
     history.replaceState(null, "", h ? "#" + h : location.pathname + location.search);
   }
@@ -359,13 +487,15 @@ APP_JS = r"""(() => {
     const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
     const need = boxes.filter((b) => b.checked).map((b) => b.value);
     const min = rank[sev.value] || 0;
+    const activeOnly = view.value !== "all";
     let shown = 0;
     for (const r of rows) {
       const text = r.dataset.search || "";
       const flags = (r.dataset.flags || "").split(" ");
       const ok = terms.every((t) => text.includes(t))
         && need.every((f) => flags.includes(f))
-        && (!min || (rank[r.dataset.sev] || 0) >= min);
+        && (!min || (rank[r.dataset.sev] || 0) >= min)
+        && (!activeOnly || flags.includes("active"));
       r.hidden = !ok;
       if (ok) shown++;
     }
@@ -374,18 +504,20 @@ APP_JS = r"""(() => {
       : order;
     for (const r of list) tbody.appendChild(r);
     if (!shown && rows.length) tbody.appendChild(empty); else empty.remove();
-    count.textContent = shown === rows.length
-      ? rows.length + " findings"
-      : "Showing " + shown + " of " + rows.length + " findings";
+    const scope = activeOnly ? " active findings" : " findings from the " + view.options[1].text.toLowerCase();
+    const pool = activeOnly
+      ? rows.filter((r) => (r.dataset.flags || "").split(" ").includes("active")).length
+      : rows.length;
+    count.textContent = shown === pool ? shown + scope : "Showing " + shown + " of " + pool + scope;
     write();
   }
 
   read();
   controls.hidden = false;
   q.addEventListener("input", apply);
-  [sev, sort, ...boxes].forEach((el) => el.addEventListener("change", apply));
+  [sev, sort, view, ...boxes].forEach((el) => el.addEventListener("change", apply));
   $("reset").addEventListener("click", () => {
-    q.value = ""; sev.value = ""; sort.value = "new";
+    q.value = ""; sev.value = ""; sort.value = "new"; view.value = "active";
     boxes.forEach((b) => { b.checked = false; });
     apply(); q.focus();
   });
