@@ -19,7 +19,7 @@ github_min_severity = "high"  # critical | high | medium
 [filter]
 mode = "all"                  # "all" = every viral finding; "watchlist" = only matching software
 watchlist = []                # e.g. ["django", "nginx", "openssl", "npm:express"]
-min_score = 40                # 0-100; raise to get fewer, louder alerts
+min_score = 30                # 0-100; raise to get fewer, louder alerts
 max_per_run = 15
 
 # [weights]                   # tune scoring

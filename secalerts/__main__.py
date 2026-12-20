@@ -33,6 +33,8 @@ def main(argv: list[str] | None = None) -> int:
     state = State(os.environ.get("SECALERTS_STATE", cfg.get("state_file", "state/seen.json")))
 
     picked = [f for f in engine.select(sources.collect(cfg), cfg) if state.is_new(f.key)]
+    for f in picked:
+        logging.info("  %5.1f %s %s", f.score, f.cve or f.key, f.title[:80])
     logging.info("%d new findings to send", len(picked))
 
     if args.json:

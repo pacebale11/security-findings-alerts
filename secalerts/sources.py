@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 CVE_RE = re.compile(r"CVE-\d{4}-\d{4,}", re.I)
 HYPE_RE = re.compile(r"hype(?:\s*score)?\D{0,20}?(\d{1,3}(?:\.\d+)?)", re.I)
 
-CVEMON_RSS = "https://cvemon.intruder.io/rss"
+CVEMON_RSS = "https://cvemon.intruder.io/rss/cvetrends/latest"
 KEV_JSON = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 GHSA_API = "https://api.github.com/advisories"
 
@@ -173,6 +173,8 @@ def collect(cfg: dict) -> list[Finding]:
         try:
             got = job()
             log.info("%s: %d findings", name, len(got))
+            for f in got[:3]:
+                log.info("  e.g. %s | hype=%s kev=%s sev=%s | %s", f.key, f.hype, f.in_kev, f.severity, f.title[:80])
             findings += got
         except Exception as e:  # one broken source must not stop the others
             log.warning("source %s failed: %s", name, e)
