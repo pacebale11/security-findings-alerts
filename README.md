@@ -100,6 +100,7 @@ Matching is a case-insensitive substring match against the title, description, v
 
 | Signal | Points |
 |---|---|
+| On cvemon's trending list | +20 |
 | cvemon hype score (0 to 100) | × 0.5 |
 | In CISA KEV (exploited) | +30 |
 | Used in ransomware | +10 |
