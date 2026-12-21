@@ -34,8 +34,12 @@ def main(argv: list[str] | None = None) -> int:
     webhook = os.environ.get("SLACK_WEBHOOK_URL") or cfg.get("slack", {}).get("webhook_url")
     state = State(os.environ.get("SECALERTS_STATE", cfg.get("state_file", "state/seen.json")))
 
-    selected = engine.select(sources.collect(cfg), cfg)
-    picked = [f for f in selected if state.is_new(f.key)]
+    # Rank everything first, then cap only the *new* findings, so findings already
+    # sent can't use up the per-run slots and push new ones out.
+    limit = cfg.get("filter", {}).get("max_per_run", 15)
+    uncapped = {**cfg, "filter": {**cfg.get("filter", {}), "max_per_run": 10_000}}
+    selected = engine.select(sources.collect(cfg), uncapped)
+    picked = [f for f in selected if state.is_new(f.key)][:limit]
     for f in picked:
         logging.info("  %5.1f %s %s", f.score, f.cve or f.key, f.title[:80])
     logging.info("%d new findings to send", len(picked))

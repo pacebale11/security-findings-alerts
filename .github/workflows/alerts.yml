@@ -2,7 +2,9 @@ name: security alerts
 
 on:
   schedule:
-    - cron: "*/30 * * * *"   # every 30 minutes
+    # Once a day at 01:07 UTC (08:07 in Jakarta). An off-peak minute, because GitHub
+    # delays or drops scheduled runs at busy times like :00 and :30.
+    - cron: "7 1 * * *"
   workflow_dispatch: {}
 
 permissions:

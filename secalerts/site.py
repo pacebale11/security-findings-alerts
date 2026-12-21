@@ -213,11 +213,11 @@ def _score_class(score: float) -> str:
     return "hot" if score >= 60 else "warm" if score >= 35 else "mild"
 
 
-ACTIVE_HOURS = 24
+ACTIVE_HOURS = 12  # "active" = listed by the latest (daily) run
 
 
 def _is_active(r: dict, generated: str) -> bool:
-    """Still listed by a source within the last day (vs. only in the archive)."""
+    """Listed by the latest run (vs. only in the archive)."""
     try:
         gen = datetime.strptime(generated, STAMP)
         last = datetime.strptime(r.get("last_seen", ""), STAMP)
@@ -338,7 +338,7 @@ def render_html(records: list[dict], generated: str, repo_url: str = "") -> str:
 <meta http-equiv="Content-Security-Policy" content="{CSP}">
 <meta name="referrer" content="no-referrer">
 <title>Security findings: what's viral and exploited right now</title>
-<meta name="description" content="Recent trending and actively exploited vulnerabilities, merged from cvemon, CISA KEV and GitHub advisories. Updated every 30 minutes.">
+<meta name="description" content="Recent trending and actively exploited vulnerabilities, merged from cvemon, CISA KEV and GitHub advisories. Updated daily.">
 <link rel="stylesheet" href="style.css">
 <script src="app.js" defer></script>
 </head>
@@ -350,7 +350,7 @@ def render_html(records: list[dict], generated: str, repo_url: str = "") -> str:
     <a href="https://cvemon.intruder.io/" rel="noopener noreferrer" target="_blank">cvemon</a>,
     <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" rel="noopener noreferrer" target="_blank">CISA KEV</a> and
     <a href="https://github.com/advisories" rel="noopener noreferrer" target="_blank">GitHub advisories</a>,
-    scored and refreshed every 30 minutes. Findings stay in the archive for {KEEP_DAYS} days after a source
+    scored and refreshed daily. Findings stay in the archive for {KEEP_DAYS} days after a source
     last listed them.</p>
     <p class="meta">Updated <time datetime="{_e(generated)}">{_e(generated[:16].replace("T", " "))} UTC</time>
     {"· " + repo_link if repo_link else ""} · <a href="findings.json">JSON</a></p>

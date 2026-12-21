@@ -188,7 +188,7 @@ def collect(cfg: dict) -> list[Finding]:
         jobs.append(("cisa_kev", lambda: fetch_kev(s.get("kev_days", 7))))
     if s.get("github", True):
         jobs.append(
-            ("github", lambda: fetch_github(s.get("github_days", 2), s.get("github_min_severity", "high")))
+            ("github", lambda: fetch_github(s.get("github_days", 3), s.get("github_min_severity", "high")))
         )
     for extra in s.get("extra_rss", []):
         jobs.append((extra, lambda u=extra: parse_rss(http.get(u), "rss")))
