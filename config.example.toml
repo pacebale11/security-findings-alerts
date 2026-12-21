@@ -12,7 +12,7 @@ cvemon = true                 # trending on social media (Intruder cvemon RSS)
 cisa_kev = true               # confirmed exploited in the wild
 kev_days = 7                  # look back this many days for new KEV entries
 github = true                 # GitHub reviewed security advisories
-github_days = 2
+github_days = 3               # > 1 day, so a delayed or skipped daily run doesn't miss any
 github_min_severity = "high"  # critical | high | medium
 # extra_rss = ["https://www.bleepingcomputer.com/feed/"]
 
@@ -27,7 +27,7 @@ watchlist = []                # e.g. ["django", "nginx", "openssl", "npm:express
 # Supports go.mod, package.json and requirements*.txt.
 watch_files = []              # e.g. ["watch/go.mod", "watch/package.json", "watch/requirements.txt"]
 min_score = 30                # 0-100; raise to get fewer, louder alerts
-max_per_run = 15
+max_per_run = 30              # new alerts per run; already-sent findings don't count
 
 # [weights]                   # tune scoring
 # trending = 20              # bonus for being on cvemon's trending list

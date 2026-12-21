@@ -9,7 +9,7 @@
 **Get the security vulnerabilities people are actually talking about, in Slack, before your coworkers ask.**
 
 **Live:** [pacebale11.github.io/security-findings-alerts](https://pacebale11.github.io/security-findings-alerts/), the
-same findings this project sends to Slack, refreshed every 30 minutes by GitHub Actions
+same findings this project sends to Slack, refreshed daily by GitHub Actions
 ([JSON](https://pacebale11.github.io/security-findings-alerts/findings.json)).
 
 New CVEs are published by the hundreds every day. Most don't matter to you. This tool watches what is
@@ -122,7 +122,7 @@ GitHub Actions can run the alerts but not the bot, because the bot has to stay r
 1. Fork or copy this repo.
 2. *Settings → Secrets and variables → Actions* → add `SLACK_WEBHOOK_URL`.
 3. Optionally commit a `config.toml` (without the webhook URL).
-4. The `security alerts` workflow runs every 30 minutes. Run it manually from the *Actions* tab to test.
+4. The `security alerts` workflow runs once a day at 01:07 UTC (08:07 in Jakarta). Run it manually from the *Actions* tab any time. To change the time, edit the `cron` line in `.github/workflows/alerts.yml`; pick an odd minute, because GitHub delays or skips scheduled runs at busy times like :00 and :30.
 
 Sent history is kept in the Actions cache, so you won't get duplicates.
 
@@ -130,7 +130,7 @@ Sent history is kept in the Actions cache, so you won't get duplicates.
 
 The same workflow can publish a page listing the last 30 days of findings, with score, CVSS,
 exploited / ransomware / trending signals and source links, plus a `findings.json` for other tools.
-It shows what is **active now** and keeps a **90-day archive**: a finding stays searchable for 90 days after
+It shows what is **active now** (listed by the latest daily run) and keeps a **90-day archive**: a finding stays searchable for 90 days after
 the last source listed it, with when it first appeared and, if CISA later confirmed exploitation, since when
 (`Exploited since Dec 18`). Set `[site] keep_days` to change the window.
 You can search it (press `/`) and filter by exploited, trending, ransomware and severity; filters are kept in the
