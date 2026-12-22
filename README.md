@@ -122,7 +122,7 @@ GitHub Actions can run the alerts but not the bot, because the bot has to stay r
 1. Fork or copy this repo.
 2. *Settings → Secrets and variables → Actions* → add `SLACK_WEBHOOK_URL`.
 3. Optionally commit a `config.toml` (without the webhook URL).
-4. The `security alerts` workflow runs once a day at 01:07 UTC (08:07 in Jakarta). Run it manually from the *Actions* tab any time. To change the time, edit the `cron` line in `.github/workflows/alerts.yml`; pick an odd minute, because GitHub delays or skips scheduled runs at busy times like :00 and :30.
+4. The `security alerts` workflow runs once a day, aimed at 01:07 UTC (08:07 in Jakarta). GitHub's scheduler is best effort and sometimes delays or drops runs, so three later backup times (10:17, 13:27 and 17:37 Jakarta) are also scheduled; a backup only does work if no run, scheduled or manual, has finished that day. Run it manually from the *Actions* tab any time. To change the times, edit the `cron` lines in `.github/workflows/alerts.yml`; pick odd minutes, because GitHub delays or skips runs at busy times like :00 and :30.
 
 Sent history is kept in the Actions cache, so you won't get duplicates.
 
