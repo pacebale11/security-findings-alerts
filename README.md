@@ -19,7 +19,7 @@ about any CVE from Slack with `/cve` and `/trending`.
 
 ## Features
 
-- **Three free sources, merged:** social-media hype (Intruder cvemon), exploited-in-the-wild (CISA KEV), and package advisories (GitHub).
+- **Four free sources, merged:** social-media hype (Intruder cvemon), exploited-in-the-wild (CISA KEV), package advisories (GitHub) and new critical CVEs from any vendor (NVD).
 - **Scoring** that rewards findings that are both viral and exploited, so the important ones rise to the top.
 - **What to upgrade to:** "Fixed in express 4.19.2" for open-source packages (or "No fix yet"), and a vendor advisory link for products like Fortinet or Ivanti, in Slack, `/cve` and on the page.
 - **No duplicates:** remembers what it already sent.
@@ -36,6 +36,7 @@ flowchart LR
     A[cvemon RSS<br/>trending on social media] --> M
     B[CISA KEV<br/>exploited in the wild] --> M
     C[GitHub Advisories<br/>critical / high packages] --> M
+    N[NVD<br/>new critical CVEs] --> M
     M[Merge by CVE id] --> S[Score and filter]
     S --> D{Already sent?}
     D -- no --> W[Slack webhook alert]
@@ -46,8 +47,10 @@ flowchart LR
 |---|---|
 | [Intruder cvemon](https://cvemon.intruder.io/) RSS | CVEs trending on social media (hype score) |
 | [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) | CVEs confirmed exploited in the wild, ransomware use, vendor advisory link |
-| [GitHub Security Advisories](https://github.com/advisories) | New critical/high advisories with affected packages and the version that fixes each |
-| [NVD](https://nvd.nist.gov/) (`/cve` only) | Description and CVSS for any CVE |
+| [GitHub Security Advisories](https://github.com/advisories) | New or newly reviewed critical/high advisories with affected packages and the version that fixes each |
+| [NVD](https://nvd.nist.gov/) | Every CVE published in the last 3 days rated critical (about 45 a day) (CVSS 4.0 or 3.x), including vendors that publish on their own sites (for example Grafana). Also used by `/cve` |
+
+NVD works without a key. If you add a free [NVD API key](https://nvd.nist.gov/developers/request-an-api-key) as the `NVD_API_KEY` repository secret, requests skip the 6-second wait between pages.
 
 You can add any extra RSS feed (for example breach news) in the config.
 

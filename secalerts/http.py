@@ -13,8 +13,8 @@ def get(url: str, headers: dict[str, str] | None = None, timeout: int = 30) -> b
         return resp.read()
 
 
-def get_json(url: str, headers: dict[str, str] | None = None):
-    return json.loads(get(url, headers))
+def get_json(url: str, headers: dict[str, str] | None = None, timeout: int = 30):
+    return json.loads(get(url, headers, timeout))
 
 
 def post_json(url: str, payload: dict, timeout: int = 30) -> int:

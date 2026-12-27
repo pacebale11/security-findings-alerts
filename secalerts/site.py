@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from .models import Finding
 
 CVE_FULL = re.compile(r"CVE-\d{4}-\d{4,}")
-SOURCE_LABEL = {"cvemon": "Trending", "cisa_kev": "CISA KEV", "github": "GitHub", "rss": "RSS"}
+SOURCE_LABEL = {"cvemon": "Trending", "cisa_kev": "CISA KEV", "github": "GitHub", "nvd": "NVD", "rss": "RSS"}
 KEEP_DAYS = 90
 MAX_ROWS = 1500
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -260,7 +260,7 @@ def _row(r: dict, generated: str = "") -> str:
     cvss_txt = f"{cvss:.1f}" if isinstance(cvss, (int, float)) else "–"
 
     links = [_a(u, SOURCE_LABEL.get(s, s)) for s, u in r.get("links", {}).items()]
-    if cve:
+    if cve and "nvd" not in r.get("links", {}):
         links.append(_a(f"https://nvd.nist.gov/vuln/detail/{cve}", "NVD"))
     title = r.get("title", "")
     if cve and title.startswith(cve):
