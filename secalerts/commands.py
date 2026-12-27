@@ -31,23 +31,8 @@ def cached(key: str, ttl: int, fn: Callable[[], object]):
 
 # ------------------------------------------------------------- lookups ---
 def parse_nvd(data: dict) -> Finding | None:
-    vulns = data.get("vulnerabilities") or []
-    if not vulns:
-        return None
-    c = vulns[0]["cve"]
-    cve = c["id"]
-    desc = next((d["value"] for d in c.get("descriptions", []) if d.get("lang") == "en"), "")
-    cvss = sev = None
-    metrics = c.get("metrics", {})
-    for k in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
-        if metrics.get(k):
-            d = metrics[k][0].get("cvssData", {})
-            cvss = d.get("baseScore")
-            sev = (d.get("baseSeverity") or metrics[k][0].get("baseSeverity") or "").lower() or None
-            break
-    url = f"https://nvd.nist.gov/vuln/detail/{cve}"
-    return Finding(key=cve, cve=cve, title=cve, url=url, summary=desc[:500], sources={"nvd"},
-                   cvss=cvss, severity=sev, published=c.get("published"), links={"nvd": url})
+    found = sources.parse_nvd(data)
+    return found[0] if found else None
 
 
 def _kev_all() -> list[Finding]:

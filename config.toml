@@ -14,6 +14,8 @@ kev_days = 7                  # look back this many days for new KEV entries
 github = true                 # GitHub reviewed security advisories
 github_days = 3               # > 1 day, so a delayed or skipped daily run doesn't miss any
 github_min_severity = "high"  # critical | high | medium
+nvd = true                    # NVD: every new CRITICAL CVE (CVSS 4.0 or 3.x), ~45 a day
+nvd_days = 3                  # > 1 day, so a delayed or skipped daily run doesn't miss any
 # extra_rss = ["https://www.bleepingcomputer.com/feed/"]
 
 [site]
@@ -27,7 +29,7 @@ watchlist = []                # e.g. ["django", "nginx", "openssl", "npm:express
 # Supports go.mod, package.json and requirements*.txt.
 watch_files = []              # e.g. ["watch/go.mod", "watch/package.json", "watch/requirements.txt"]
 min_score = 15                # broad: trending, exploited, critical and high advisories
-max_per_run = 60              # new alerts per (daily) run; already-sent findings don't count
+max_per_run = 100             # new alerts per (daily) run; already-sent findings don't count (NVD adds ~45/day)
 
 # [weights]                   # tune scoring
 # trending = 20              # bonus for being on cvemon's trending list

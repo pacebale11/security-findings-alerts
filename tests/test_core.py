@@ -84,7 +84,7 @@ class Tests(unittest.TestCase):
     def test_source_failure_isolated(self):
         with mock.patch.object(sources, "fetch_cvemon", side_effect=OSError("down")), \
              mock.patch.object(sources, "fetch_kev", return_value=sources.parse_kev(KEV, 7, NOW)):
-            fs = sources.collect({"sources": {"github": False}})
+            fs = sources.collect({"sources": {"github": False, "nvd": False}})
         self.assertEqual(len(fs), 1)
 
 

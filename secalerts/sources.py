@@ -5,7 +5,9 @@ The parse_* functions take raw data so they can be tested offline.
 from __future__ import annotations
 
 import logging
+import os
 import re
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
@@ -23,6 +25,8 @@ HYPE_RE = re.compile(r"hype(?:\s*score)?\D{0,20}?(\d{1,3}(?:\.\d+)?)", re.I)
 CVEMON_RSS = "https://cvemon.intruder.io/rss/cvetrends/latest"
 KEV_JSON = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 GHSA_API = "https://api.github.com/advisories"
+NVD_API = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+CPE_RE = re.compile(r"cpe:2\.3:[aoh]:([^:]+):([^:]+):")
 
 
 # ---------------------------------------------------------------- cvemon ---
@@ -145,7 +149,7 @@ def parse_ghsa(items: list[dict]) -> list[Finding]:
                     fixed[pkg["name"]] = patched
             if pkg.get("ecosystem"):
                 pkgs.add(f"{pkg['ecosystem']}:{pkg.get('name', '')}")
-        cvss = ((a.get("cvss") or {}).get("score")) or None
+        cvss = ghsa_cvss(a)
         url = a.get("html_url") or ""
         out.append(
             Finding(
@@ -166,6 +170,23 @@ def parse_ghsa(items: list[dict]) -> list[Finding]:
     return out
 
 
+def ghsa_cvss(a: dict) -> float | None:
+    """Highest CVSS score GitHub gives: the legacy field, CVSS 3.x or CVSS 4.0."""
+    scores = [(a.get("cvss") or {}).get("score")]
+    for k in ("cvss_v3", "cvss_v4"):
+        scores.append(((a.get("cvss_severities") or {}).get(k) or {}).get("score"))
+    scores = [float(x) for x in scores if isinstance(x, (int, float)) and 0 < x <= 10]
+    return max(scores) if scores else None
+
+
+def recent_ghsa(items: list[dict], since: str) -> list[dict]:
+    """Keep advisories published, or reviewed by GitHub, on or after `since` (YYYY-MM-DD).
+    GitHub keeps the original publish date when it reviews an advisory later, so
+    matching on publish date alone misses late reviews."""
+    return [a for a in items
+            if (a.get("published_at") or "")[:10] >= since or (a.get("github_reviewed_at") or "")[:10] >= since]
+
+
 def fetch_github(since_days: int = 2, min_severity: str = "high") -> list[Finding]:
     since = (datetime.now(timezone.utc) - timedelta(days=since_days)).strftime("%Y-%m-%d")
     sevs = {"critical": ["critical"], "high": ["critical", "high"]}.get(
@@ -173,9 +194,90 @@ def fetch_github(since_days: int = 2, min_severity: str = "high") -> list[Findin
     )
     items: list[dict] = []
     for sev in sevs:
-        url = f"{GHSA_API}?type=reviewed&severity={sev}&published=%3E%3D{since}&per_page=100"
-        items += http.get_json(url, http.github_headers())
-    return parse_ghsa(items)
+        # `updated` also covers advisories GitHub reviewed recently but published earlier.
+        url = f"{GHSA_API}?type=reviewed&severity={sev}&updated=%3E%3D{since}&per_page=100"
+        got = http.get_json(url, http.github_headers())
+        if len(got) >= 100:
+            log.warning("github: %s advisories hit the 100 per request limit; some may be missed", sev)
+        items += got
+    return parse_ghsa(recent_ghsa(items, since))
+
+
+# ------------------------------------------------------------------- NVD ---
+def parse_nvd(data: dict) -> list[Finding]:
+    """NVD CVE API 2.0 response -> findings. Prefers CVSS 4.0, then 3.1, 3.0, 2."""
+    out = []
+    for v in data.get("vulnerabilities") or []:
+        c = (v or {}).get("cve") or {}
+        cve = (c.get("id") or "").upper()
+        if not CVE_RE.fullmatch(cve) or c.get("vulnStatus") == "Rejected":
+            continue
+        desc = next((d.get("value", "") for d in c.get("descriptions", []) if d.get("lang") == "en"), "")
+        cvss = sev = None
+        metrics = c.get("metrics") or {}
+        for k in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2"):
+            if metrics.get(k):
+                d = metrics[k][0].get("cvssData", {})
+                cvss = d.get("baseScore")
+                sev = (d.get("baseSeverity") or metrics[k][0].get("baseSeverity") or "").lower() or None
+                break
+        products = set()
+        for conf in c.get("configurations") or []:
+            for node in conf.get("nodes") or []:
+                for m in node.get("cpeMatch") or []:
+                    hit = CPE_RE.match(m.get("criteria") or "")
+                    if hit and m.get("vulnerable"):
+                        products.add(hit.group(2).replace("_", " ")[:60])
+        url = f"https://nvd.nist.gov/vuln/detail/{cve}"
+        out.append(Finding(
+            key=cve, cve=cve, title=cve, url=url, summary=desc[:500], sources={"nvd"},
+            cvss=float(cvss) if isinstance(cvss, (int, float)) else None, severity=sev,
+            products=set(sorted(products)[:10]), published=c.get("published"), links={"nvd": url},
+        ))
+    return out
+
+
+def nvd_is_critical(item: dict) -> bool:
+    """True if any CVSS 4.0 or 3.x rating of this NVD item (NVD's own or the vendor's) is critical."""
+    metrics = ((item or {}).get("cve") or {}).get("metrics") or {}
+    for k in ("cvssMetricV40", "cvssMetricV31", "cvssMetricV30"):
+        for m in metrics.get(k) or []:
+            d = m.get("cvssData") or {}
+            score = d.get("baseScore")
+            if (d.get("baseSeverity") or m.get("baseSeverity") or "").upper() == "CRITICAL" or (
+                    isinstance(score, (int, float)) and score >= 9):
+                return True
+    return False
+
+
+def fetch_nvd(since_days: int = 3) -> list[Finding]:
+    """Critical CVEs (CVSS 4.0 or 3.x) that NVD published in the last `since_days` days.
+    This catches vendors that publish on their own sites rather than through GitHub.
+    NVD's own cvssV4Severity filter misses vendor-supplied 4.0 scores, so everything
+    published in the window is read and filtered here."""
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(days=since_days)
+    fmt = "%Y-%m-%dT%H:%M:%S.000Z"
+    headers = {}
+    key = os.environ.get("NVD_API_KEY")
+    if key:
+        headers["apiKey"] = key
+    items: list[dict] = []
+    index = 0
+    for _ in range(50):  # hard stop: 100k CVEs
+        if index:
+            time.sleep(1 if key else 6)  # NVD allows 5 requests per 30 s without a key
+        url = (f"{NVD_API}?pubStartDate={start.strftime(fmt)}&pubEndDate={end.strftime(fmt)}"
+               f"&resultsPerPage=2000&startIndex={index}")
+        data = http.get_json(url, headers, timeout=120)
+        items += [v for v in data.get("vulnerabilities") or [] if nvd_is_critical(v)]
+        index += int(data.get("resultsPerPage") or 0)
+        if not data.get("resultsPerPage") or index >= int(data.get("totalResults") or 0):
+            break
+    found = parse_nvd({"vulnerabilities": items})
+    for f in found:
+        f.severity = "critical"  # at least one of its ratings is critical
+    return found
 
 
 # ------------------------------------------------------------------ all ---
@@ -190,6 +292,8 @@ def collect(cfg: dict) -> list[Finding]:
         jobs.append(
             ("github", lambda: fetch_github(s.get("github_days", 3), s.get("github_min_severity", "high")))
         )
+    if s.get("nvd", True):
+        jobs.append(("nvd", lambda: fetch_nvd(s.get("nvd_days", 3))))
     for extra in s.get("extra_rss", []):
         jobs.append((extra, lambda u=extra: parse_rss(http.get(u), "rss")))
 

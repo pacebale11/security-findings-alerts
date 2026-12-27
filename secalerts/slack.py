@@ -4,7 +4,7 @@ from __future__ import annotations
 from . import http
 from .models import Finding
 
-SOURCE_LABEL = {"cvemon": "Trending", "cisa_kev": "CISA KEV", "github": "GitHub", "rss": "RSS"}
+SOURCE_LABEL = {"cvemon": "Trending", "cisa_kev": "CISA KEV", "github": "GitHub", "nvd": "NVD", "rss": "RSS"}
 
 
 def _badges(f: Finding) -> str:
